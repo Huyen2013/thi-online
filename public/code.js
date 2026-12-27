@@ -126,11 +126,11 @@ function hintFn(lang) {
 }
 
 function codeUI() {
-  const practice = S.mode === 'practice', redo = !!S.redo || practice, saved = {}; let cur = 0, busy = false, view = 'split', fs = +store.get('cfs') || 15, zm = +store.get('czm') || 100, cm = null;
+  const practice = S.mode === 'practice', redo = !!S.redo || practice, saved = {}, savedLang = {}, graded = {}, gs = {}; let cur = 0, busy = false, view = 'split', fs = +store.get('cfs') || 15, zm = +store.get('czm') || 100, cm = null;
   const probs = S.problems;
-  const saveLocal = () => { if (redo) return; dirty = true; store.set('ans:' + S.attemptId, answers); tabMark?.(); status?.(); };
+  const saveLocal = () => { if (redo) return; dirty = true; store.set('ans:' + S.attemptId, answers); tabMark?.(); status?.(); syncBtns?.(); };
   const entry = i => answers[i] ||= { lang: probs[i].langs[0], code: TEMPLATE[probs[i].langs[0]] || '' };
-  if (!redo) (S.submitted || []).forEach(i => saved[i] = entry(i).code);
+  if (!redo) { (S.submitted || []).forEach(i => { saved[i] = entry(i).code; savedLang[i] = entry(i).lang; }); (S.graded || []).forEach(i => graded[i] = true); }
   const stdins = probs.map(() => ['', '', '']);
   const modeOf = l => l === 'cpp' ? 'text/x-c++src' : 'python';
   app.innerHTML = `<div class="codewrap v-split" id="cw">
@@ -221,10 +221,17 @@ function codeUI() {
     ['resize', 'fullscreenchange'].forEach(ev => window.addEventListener(ev, re)); document.addEventListener('fullscreenchange', re); document.addEventListener('visibilitychange', () => { if (!document.hidden) re(); });
   };
   const isLocked = i => !redo && (S.locked || []).includes(i);
+  // Nút "Lưu bài này": chỉ bấm được khi bài khác với bản đã lưu. Nút "Nộp bài này": mỗi bài chỉ nộp một lần, bấm xong khoá ngay
+  // (không gửi lại lên máy chủ nên không tốn lưu lượng khi học sinh bấm nhiều lần)
+  const syncBtns = () => {
+    const lk = isLocked(cur), g1 = $('#grade1'), sp = $('#subp'), a = entry(cur);
+    if (g1) { const done = graded[cur] === true, wait = /^(⏳|⚙️)/.test(gs[cur] || ''); g1.disabled = lk || done || wait; g1.textContent = done ? '✓ Đã nộp bài này' : wait ? '⏳ Đang nộp…' : '📤 Nộp bài này'; }
+    if (sp) { const same = saved[cur] !== undefined && saved[cur] === a.code && savedLang[cur] === a.lang; sp.disabled = lk || same; sp.textContent = same ? '✓ Đã lưu' : 'Lưu bài này'; }
+  };
   const applyLock = () => {
     const lk = isLocked(cur);
     if (cm) cm.setOption('readOnly', lk ? true : false); else $('#src').readOnly = lk;
-    ['#grade1', '#subp'].forEach(q => { if ($(q)) $(q).disabled = lk; }); $('#lang').disabled = lk;
+    $('#lang').disabled = lk; syncBtns();
     $('#edwrap').classList.toggle('locked', lk);
   };
   const show = i => {
@@ -292,7 +299,7 @@ function codeUI() {
   document.querySelectorAll('.sdrun').forEach(b => b.onclick = () => runSel(+b.dataset.k));
   // "Nộp bài này": lưu bài ngay rồi đưa vào hàng đợi chấm chạy ngầm, từng bài một. Học sinh làm tiếp bài khác bình thường,
   // kết quả chỉ xem trên bảng xếp hạng. Máy chấm bận thì tự thử lại, không làm gián đoạn việc làm bài.
-  const gq = [], gs = {}; let gw = false;
+  const gq = []; let gw = false;
   const gshow = () => { const el = $('#gst'); if (el) el.innerHTML = Object.keys(gs).sort().map(i => `<span>Bài ${+i + 1}: ${gs[i]}</span>`).join(''); };
   const gwork = async () => {
     if (gw) return; gw = true;
@@ -300,13 +307,14 @@ function codeUI() {
       const { i, a } = gq.shift();
       for (let n = 1; ; n++) {
         gs[i] = '⚙️ đang chấm…'; gshow();
-        try { await api('gradeOne', { ...ids(), pi: i, lang: a.lang, code: a.code }); gs[i] = '✓ đã nộp, xem điểm ở 🏆 Bảng xếp hạng'; break; }
+        try { await api('gradeOne', { ...ids(), pi: i, lang: a.lang, code: a.code }); graded[i] = true; gs[i] = '✓ đã nộp, xem điểm ở 🏆 Bảng xếp hạng'; break; }
         catch (e) {
+          if (/đã nộp rồi/.test(e.message)) { graded[i] = true; gs[i] = '✓ đã nộp, xem điểm ở 🏆 Bảng xếp hạng'; break; }
           if (n >= 12 || /đã nộp bài|hết giờ|Không có bài|chưa viết/.test(e.message)) { gs[i] = '⚠️ chưa chấm được, hệ thống sẽ tự chấm khi em kết thúc bài thi'; break; }
           gs[i] = `⏳ máy chấm đang bận, tự thử lại (${n})…`; gshow(); await new Promise(r => setTimeout(r, Math.min(30000, 5000 + n * 3000)));
         }
       }
-      gshow();
+      gshow(); syncBtns();
     }
     gw = false;
   };
@@ -314,17 +322,23 @@ function codeUI() {
     const cr = $('#grade1').parentNode, g = document.createElement('div'); g.id = 'gst'; g.className = 'gst'; cr.parentNode.insertBefore(g, cr.nextSibling);
     $('#grade1').onclick = async () => {
       const a = { ...entry(cur) }, i = cur; if (!a.code.trim()) return alert('Em chưa viết chương trình cho bài này.');
-      try { await api('submitProblem', { ...ids(), pi: i, lang: a.lang, code: a.code }); } catch (e) { return alert(e.message); }
-      saved[i] = a.code; tabMark(); status();
-      const k = gq.findIndex(x => x.i === i); if (k >= 0) gq.splice(k, 1);
-      gq.push({ i, a }); gs[i] = '⏳ đang chờ chấm…'; gshow(); gwork();
+      if (graded[i] || /^(⏳|⚙️)/.test(gs[i] || '')) return;
+      gs[i] = '⏳ đang chờ chấm…'; gshow(); syncBtns(); // khoá nút ngay khi bấm
+      if (!(saved[i] === a.code && savedLang[i] === a.lang)) {
+        try { await api('submitProblem', { ...ids(), pi: i, lang: a.lang, code: a.code }); saved[i] = a.code; savedLang[i] = a.lang; }
+        catch (e) { delete gs[i]; gshow(); syncBtns(); return alert(e.message); }
+      }
+      tabMark(); status();
+      gq.push({ i, a }); gwork();
     };
   }
   if ($('#subp')) $('#subp').onclick = async () => {
     const a = entry(cur); if (!a.code.trim()) return alert('Em chưa viết chương trình cho bài này.');
-    const i = cur, b = $('#subp'); b.disabled = true;
-    try { await api('submitProblem', { ...ids(), pi: i, lang: a.lang, code: a.code }); saved[i] = a.code; tabMark(); status(); }
-    catch (e) { alert(e.message); } finally { b.disabled = false; }
+    const i = cur, b = $('#subp');
+    if (saved[i] === a.code && savedLang[i] === a.lang) return syncBtns(); // chưa sửa gì so với bản đã lưu: không gửi lại
+    b.disabled = true;
+    try { await api('submitProblem', { ...ids(), pi: i, lang: a.lang, code: a.code }); saved[i] = a.code; savedLang[i] = a.lang; }
+    catch (e) { alert(e.message); } finally { tabMark(); status(); syncBtns(); }
   };
   if (redo) {
     const leave = () => practice ? toHome() : showResult(window.__codeR);
