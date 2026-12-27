@@ -56,11 +56,12 @@ async function onlyAttempt({ examId, attemptId, key }) {
 
 async function getAttempt(b) {
   const att = await onlyAttempt(b), { examId } = b;
-  const exam = await getH('exams', examId);
-  need(exam, 'Đề thi không còn tồn tại.', 404);
+  // Đề (có ảnh, có thể rất nặng) nhớ 20 giây trong máy chủ: chạy thử, lưu bài, nộp bài của cả lớp không phải đọc lại từ Upstash mỗi lần
+  const exam = await cached('ex:' + examId, async () => { const e = await getH('exams', String(examId)); if (!e) throw new Fail('Đề thi không còn tồn tại.', 404); return e; }, 20000);
   return { att, exam };
 }
 
+const runGap = new Map(), grading = new Set();
 const expired = a => a.deadline && Date.now() > a.deadline + 30000;
 
 const classesNow = () => cached('classes', () => allH('classes'));
@@ -149,7 +150,7 @@ const unpackT = raw => !raw ? [] : raw.startsWith('gz:') ? JSON.parse(gunzipSync
 const readT = async tk => { const raw = await redis('GET', 'tst:' + tk); if (!raw?.startsWith('gzn:')) return unpackT(raw); const n = Number(raw.slice(4)); const gs = []; for (let i = 0; i < n; i += 3) gs.push(redis('MGET', ...Array.from({ length: Math.min(3, n - i) }, (_, k) => 'tst:' + tk + ':' + (i + k)))); return unpackT('gz:' + (await Promise.all(gs)).map(g => g.join('')).join('')); };
 const tstKeys = async tk => { const raw = await redis('GET', 'tst:' + tk); return ['tst:' + tk, ...(raw?.startsWith('gzn:') ? Array.from({ length: Number(raw.slice(4)) }, (_, i) => 'tst:' + tk + ':' + i) : [])]; };
 const pver = p => [p.tk, p.timeLimit, p.memLimit, p.cmp, p.points].join('|');
-const testsFor = (exam, p) => cached('ct:' + (p.tk || exam.id + ':' + p.id), async () => p.tk ? readT(p.tk) : (JSON.parse(await redis('GET', 'code:' + exam.id) || '{}')[p.id] || []), p.tk ? 600000 : 15000); // bộ test lớn: nhớ 10 phút để khỏi tải lại từ Upstash mỗi lần chấm
+const testsFor = (exam, p) => cached('ct:' + (p.tk || exam.id + ':' + p.id), async () => p.tk ? readT(p.tk) : (JSON.parse(await redis('GET', 'code:' + exam.id) || '{}')[p.id] || []), p.tk ? 600000 : 60000); // bộ test lớn: nhớ 10 phút để khỏi tải lại từ Upstash mỗi lần chấm
 const metaOf = list => list.map(t => [String(t.in).split('\n').filter(Boolean).length, String(t.out).split('\n').filter(Boolean).length, t.w ?? 1]);
 const cleanTests = (list, num) => (Array.isArray(list) ? list : []).slice(0, 100).map(t => ({ in: String(t.in ?? '').replace(/\r/g, ''), out: String(t.out ?? '').replace(/\r/g, ''), w: num(t.w, 1, 0, 100) || 1 }));
 const codeLayout = e => e.problems.map((_, i) => ({ qi: i, order: [] }));
@@ -532,10 +533,10 @@ const student = {
     const code = String(b.code || ''), ins = (Array.isArray(b.stdins) ? b.stdins : [b.stdin]).slice(0, 3).map(x => String(x ?? ''));
     need(code.trim(), 'Em chưa viết chương trình.');
     need(code.length <= 60000 && ins.every(x => x.length <= 20000), 'Chương trình hoặc dữ liệu nhập quá dài.');
-    const last = await getH('runat:' + exam.id, att.id) || { t: 0, n: 0 };
-    need(Date.now() - last.t > 2500, 'Em chạy chậm lại vài giây rồi bấm lại.', 429);
-    need(last.n < 300, 'Em đã chạy thử quá nhiều lần. Hãy nộp bài hoặc báo giáo viên.', 429);
-    await setH('runat:' + exam.id, att.id, { t: Date.now(), n: last.n + ins.length });
+    const gk = exam.id + ':' + att.id, now = Date.now();
+    need(now - (runGap.get(gk) || 0) > 2500, 'Em chạy chậm lại vài giây rồi bấm lại.', 429);
+    runGap.set(gk, now); if (runGap.size > 4000) for (const [k, t] of runGap) if (now - t > 60000) runGap.delete(k);
+    need(Number(await redis('HINCRBY', 'rn:' + exam.id, att.id, ins.length)) - ins.length < 300, 'Em đã chạy thử quá nhiều lần. Hãy nộp bài hoặc báo giáo viên.', 429);
     const one = stdin => judged(cfg => runOne(cfg, { lang, code, stdin, timeLimit: p.timeLimit, memLimit: p.memLimit, io: p.fileIn && p.fileOut ? { in: p.fileIn, out: p.fileOut } : null })).then(r => ({ verdict: r.verdict, stdout: r.stdout, stderr: r.stderr, compile: r.compile, time: r.time, status: r.status }));
     const rs = await Promise.all(ins.map(one));
     return { ...rs[0], results: rs };
@@ -624,7 +625,9 @@ const student = {
     const ps = await getH('ps:' + exam.id, att.id) || {};
     const a = cleanCode(exam, { [pi]: { lang: b.lang, code: String(b.code || '') } })[pi];
     need(a?.code.trim(), 'Em chưa viết chương trình cho bài này.');
-    const o = ps[pi]; ps[pi] = { ...(o && o.code === a.code && o.lang === a.lang ? { g: o.g, v: o.v, gat: o.gat } : {}), ...a, at: Date.now() };
+    const o = ps[pi];
+    if (o && o.code === a.code && o.lang === a.lang) return { submitted: Object.keys(ps).map(Number), same: true }; // không đổi gì thì không ghi lại
+    ps[pi] = { ...a, at: Date.now() };
     await setH('ps:' + exam.id, att.id, ps);
     return { submitted: Object.keys(ps).map(Number) };
   },
@@ -638,17 +641,21 @@ const student = {
     need(!att.deadline || Date.now() <= att.deadline + 30000, 'Đã hết giờ.');
     const a = cleanCode(exam, { [pi]: { lang: b.lang, code: String(b.code || '') } })[pi];
     need(a?.code.trim(), 'Em chưa viết chương trình cho bài này.');
-    const ps = await getH('ps:' + exam.id, att.id) || {}, old = ps[pi];
-    need(!old?.gat || Date.now() - old.gat > 5000, 'Em chờ vài giây rồi bấm lại.', 429);
-    ps[pi] = { ...(old && old.code === a.code && old.lang === a.lang ? old : {}), ...a, at: Date.now(), gat: Date.now() };
-    await setH('ps:' + exam.id, att.id, ps);
+    const old = (await getH('ps:' + exam.id, att.id) || {})[pi];
+    need(!old?.g, 'Bài này em đã nộp rồi, không nộp lại được. Khi kết thúc bài thi hệ thống chấm lại bài mới nhất của em.', 409);
+    const gk = exam.id + ':' + att.id + ':' + pi;
+    need(!grading.has(gk), 'Bài này đang được chấm, em chờ một lát.', 429);
+    grading.add(gk);
     const p = exam.problems[pi];
-    const g = await judged(async cfg => gradeProblem(cfg, { ...p, tests: await testsFor(exam, p) }, a.lang, a.code));
-    const cur = await getH('ps:' + exam.id, att.id) || {};
-    cur[pi] = { ...(cur[pi] || {}), ...a, at: Date.now(), gat: Date.now(), g, v: pver(p) };
-    await setH('ps:' + exam.id, att.id, cur); cache.delete('lb:' + exam.id);
+    let g, cur;
+    try {
+      g = await judged(async cfg => gradeProblem(cfg, { ...p, tests: await testsFor(exam, p) }, a.lang, a.code));
+      cur = await getH('ps:' + exam.id, att.id) || {};
+      cur[pi] = { ...(cur[pi] || {}), ...a, at: Date.now(), gat: Date.now(), g, v: pver(p) };
+      await setH('ps:' + exam.id, att.id, cur); cache.delete('lb:' + exam.id);
+    } finally { grading.delete(gk); }
     const pts = p.points || 1, got = g.weight ? +(pts * g.earned / g.weight).toFixed(2) : 0, d = [{ title: p.title, ...g }];
-    return { submitted: Object.keys(cur).map(Number), score: got, max: pts, detail: publicDetail(d, exam.showTests === true ? await failTests({ problems: [p] }, d) : null)[0] };
+    return { submitted: Object.keys(cur).map(Number), graded: true, score: got, max: pts, detail: publicDetail(d, exam.showTests === true ? await failTests({ problems: [p] }, d) : null)[0] };
   },
   // Bảng xếp hạng ngay trong lúc thi: tính từ các bài đã "Nộp bài này" (hoặc kết quả cuối nếu đã nộp)
   async liveBoard(b) {
@@ -685,7 +692,7 @@ async function session(exam, att) {
   const ps = isCode(exam) ? await getH('ps:' + exam.id, att.id) || {} : {};
   return getH('ans:' + exam.id, att.id).then(answers => ({
     attemptId: att.id, key: att.key, examId: exam.id, title: exam.title, mode: exam.mode, maxViolations: maxVio(exam), tabKick: exam.tabKick === true && exam.mode !== 'practice', monitor: exam.monitor, allowPhone: exam.allowPhone !== false,
-    name: att.name, cls: att.cls, deadline: att.deadline, serverNow: Date.now(), answers: answers || [], submitted: Object.keys(ps).map(Number), locked: att.locked || [],
+    name: att.name, cls: att.cls, deadline: att.deadline, serverNow: Date.now(), answers: answers || [], submitted: Object.keys(ps).map(Number), graded: Object.keys(ps).filter(k => ps[k].g).map(Number), locked: att.locked || [],
     ...(isCode(exam) ? { kind: 'code', problems: publicProblems(exam), questions: [], images: {} } : { images: exam.images, questions: publicQuestions(exam, att.layout) }) }));
 }
 
@@ -711,7 +718,7 @@ async function regradeCode(exam, att, res, rev, budget = 45000) {
   return out;
 }
 
-const clearExam = id => redis('DEL', 'runat:' + id, 'wait:' + id, 'att:' + id, 'res:' + id, 'ps:' + id, 'redo:' + id, 'ans:' + id, 'vio:' + id, 'away:' + id, 'rt:' + id, 'carry:' + id, 'stu:' + id);
+const clearExam = id => redis('DEL', 'runat:' + id, 'rn:' + id, 'wait:' + id, 'att:' + id, 'res:' + id, 'ps:' + id, 'redo:' + id, 'ans:' + id, 'vio:' + id, 'away:' + id, 'rt:' + id, 'carry:' + id, 'stu:' + id);
 
 // Tên tệp vào/ra của đề (ví dụ COIN.INP, COIN.OUT): giáo viên điền, hoặc tự nhận từ đề bài
 function fileNames(p) {
