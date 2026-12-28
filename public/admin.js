@@ -523,17 +523,80 @@ async function results(id) {
   await refresh();
 }
 
+
+// ---- Tải tài liệu về dạng Word (.doc) để sửa ngoài máy rồi tải lên lại (Lưu thành .docx) ----
+function lessonDoc(l) {
+  const images = l.images || {};
+  const im = v => v.replace(/\[\[img:(\w+)\]\]/g, (m, k) => images[k] ? `<img src="${images[k]}">` : '');
+  const t = v => im(esc(v ?? '')).replace(/\n/g, '<br>');
+  const L = 'ABCDEFGH', l2 = 'abcdefgh', out = [`<h1>${esc(l.title)}</h1>`];
+  if (l.subject || l.program || l.grade) out.push(`<p><i>${esc([l.subject, groupName(l)].filter(Boolean).join(' · '))}</i></p>`);
+  (l.slides || []).forEach((sl, i) => out.push(`<h2>Slide ${i + 1}. ${esc(sl.title)}</h2>` + String(sl.body || '').split('\n').map(x => `<p>${t(x)}</p>`).join('')));
+  if (l.embedRaw || l.embed) out.push(`<p><i>Bài giảng trình chiếu: ${esc(l.embedRaw || l.embed)}</i></p>`);
+  if (l.html) out.push(im(l.html));
+  if (l.text) out.push(String(l.text).split('\n').map(x => `<p>${t(x)}</p>`).join(''));
+  if ((l.videos || []).length) out.push('<p><b>Video:</b></p>' + l.videos.map(v => `<p>${esc(v)}</p>`).join(''));
+  const quiz = l.quiz || [], pts = l.points || {}, part = (type, head, tot) => {
+    const qs = quiz.filter(q => q.type === type); if (!qs.length) return;
+    out.push(`<h3>${head} (${+(tot * qs.length).toFixed(3)} điểm)</h3>`);
+    qs.forEach((q, i) => {
+      out.push(`<p><b>Câu ${i + 1}.</b> ${t(q.q)}</p>`);
+      if (type === 'mc') { q.opts.forEach((o, k) => out.push(`<p>${k === q.ans ? `<u>${L[k]}.</u>` : L[k] + '.'} ${t(o)}</p>`)); out.push(`<p>Đáp án: ${L[q.ans]}</p>`); }
+      else if (type === 'tf') { q.items.forEach((o, k) => out.push(`<p>${o.v ? `<u>${l2[k]})</u>` : l2[k] + ')'} ${t(o.t)}${o.ex ? ` [Đáp án: ${o.v ? 'ĐÚNG' : 'SAI'} (${t(o.ex)})]` : ''}</p>`)); out.push(`<p>Đáp án: ${q.items.map(o => o.v ? 'Đ' : 'S').join('')}</p>`); }
+      else out.push(`<p>Đáp án: ${t(q.ans)}</p>`);
+      if (q.explain) out.push(`<p>Giải thích: ${t(q.explain)}</p>`);
+    });
+  };
+  if (quiz.length) {
+    out.push('<h2>PHẦN B. LUYỆN TẬP</h2>');
+    part('mc', 'PHẦN I. Trắc nghiệm nhiều phương án lựa chọn', pts.mc ?? .25);
+    part('tf', 'PHẦN II. Trắc nghiệm đúng sai', pts.tf ?? 1);
+    part('sa', 'PHẦN III. Trắc nghiệm trả lời ngắn', pts.sa ?? .25);
+  }
+  return `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"><title>${esc(l.title)}</title></head><body>${out.join('\n')}</body></html>`;
+}
+const docName = (l, i = '') => (String(l.title || 'tai-lieu').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').replace(/[^A-Za-z\d ._-]/g, '').trim().slice(0, 60) || 'tai-lieu') + (i === '' ? '' : ' ' + i) + '.doc';
+function saveBlob(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.style.display = 'none'; document.body.append(a); a.click(); setTimeout(() => { a.remove(); URL.revokeObjectURL(a.href); }, 10000); }
+const downloadLesson = l => saveBlob(new Blob(['\ufeff', lessonDoc(l)], { type: 'application/msword' }), docName(l));
+
+// ---- Soạn lại phần lý thuyết ngay trên web: giữ đúng các thẻ mà trang học sinh cho phép ----
+function editorHtml(root) {
+  const map = { B: 'strong', STRONG: 'strong', I: 'em', EM: 'em', U: 'u', S: 's', STRIKE: 's', SUP: 'sup', SUB: 'sub', P: 'p', DIV: 'p', H1: 'h1', H2: 'h2', H3: 'h3', H4: 'h4', UL: 'ul', OL: 'ol', LI: 'li', TABLE: 'table', THEAD: 'thead', TBODY: 'tbody', TR: 'tr', TD: 'td', TH: 'th', BR: 'br' };
+  const walk = n => [...n.childNodes].map(c => {
+    if (c.nodeType === 3) return c.textContent.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\u00a0/g, ' ');
+    if (c.nodeType !== 1 || /^(SCRIPT|STYLE|IFRAME)$/.test(c.tagName)) return '';
+    const tag = map[c.tagName]; if (!tag) return walk(c);
+    if (tag === 'br') return '<br>';
+    const span = ['colspan', 'rowspan'].map(a => /^\d+$/.test(c.getAttribute(a) || '') ? ` ${a}="${c.getAttribute(a)}"` : '').join('');
+    return `<${tag}${span}>${walk(c)}</${tag}>`;
+  }).join('');
+  return walk(root);
+}
+
 async function lessons() {
   await load();
   const { lessons: list } = await call('lessons');
-  app.innerHTML = '<button id="new">+ Thêm tài liệu</button><button class="alt" id="stat">📊 Thống kê học tập</button>' + (list.map(l => `<div class="card"><b>${l.topic === 'ai' ? '🤖 ' : ''}${esc(l.title)}</b>
+  app.innerHTML = '<button id="new">+ Thêm tài liệu</button><button class="alt" id="stat">📊 Thống kê học tập</button><button class="alt" id="dlall">⬇ Tải tất cả tài liệu (.zip)</button><p class="muted" id="dlinfo"></p>' + (list.map(l => `<div class="card"><b>${l.topic === 'ai' ? '🤖 ' : ''}${esc(l.title)}</b>
     <div class="muted">${l.topic === 'ai' ? 'Học AI' : esc(groupName(l))}${l.slideCount ? ' · 🎞 ' + l.slideCount + ' slide' : ''} · ${esc(l.subject)} · ${l.published ? '🟢 Học sinh đang xem được' : '⚪ Đang ẩn'}</div>
-    <div data-id="${l.id}"><button data-a="edit" class="alt">Sửa</button><button data-a="del" class="red">Xoá</button></div></div>`).join('') || '<p class="muted">Chưa có tài liệu nào.</p>');
+    <div data-id="${l.id}"><button data-a="edit" class="alt">Sửa</button><button data-a="dl" class="alt">⬇ Tải về</button><button data-a="del" class="red">Xoá</button></div></div>`).join('') || '<p class="muted">Chưa có tài liệu nào.</p>');
   $('#new').onclick = () => editLesson();
   $('#stat').onclick = guard(lessonStats);
+  $('#dlall').onclick = guard(async () => {
+    if (!list.length) return alert('Chưa có tài liệu nào.');
+    if (!window.JSZip) await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js');
+    const zip = new JSZip(), info = $('#dlinfo'), names = new Set();
+    for (const [i, m] of list.entries()) {
+      info.textContent = `Đang lấy ${i + 1}/${list.length}: ${m.title}`;
+      const l = (await call('getLesson', { id: m.id })).lesson; let n = docName(l);
+      if (names.has(n)) n = docName(l, i + 1); names.add(n);
+      zip.file(n, '\ufeff' + lessonDoc(l));
+    }
+    saveBlob(await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' }), 'tai-lieu-on-tap.zip'); info.textContent = `Đã tải ${list.length} tài liệu.`;
+  });
   app.querySelectorAll('[data-a]').forEach(b => b.onclick = guard(async () => {
     const id = b.parentElement.dataset.id;
     if (b.dataset.a === 'edit') editLesson((await call('getLesson', { id })).lesson);
+    else if (b.dataset.a === 'dl') downloadLesson((await call('getLesson', { id })).lesson);
     else if (confirm('Xoá tài liệu này?')) { await call('deleteLesson', { id }); await lessons(); }
   }));
 }
@@ -565,7 +628,10 @@ function editLesson(x = { published: true, classes: [], images: {}, videos: [], 
     <p><b>Dành cho lớp</b> (chỉ để ghi chú)<br>${Object.keys(data.classes).map(c => `<label style="display:inline;margin-right:14px"><input type="checkbox" class="cl" value="${esc(c)}" ${x.classes.includes(c) ? 'checked' : ''}>${esc(c)}</label>`).join('') || '<span class="muted">Chưa có lớp.</span>'}</p>
     <div class="card"><h3>Tải nguyên tệp ôn tập (Word .docx)</h3><p class="muted">Tệp gồm <b>phần kiến thức</b> rồi đến <b>phần luyện tập</b> (bắt đầu bằng "PHẦN B" hoặc "LUYỆN TẬP"). Đáp án: gạch chân chữ cái đầu. Giải thích: thêm dòng "Giải thích: ..." ngay dưới các phương án.</p>
     <input type="file" id="whole" accept=".docx"><p id="info"></p><button class="alt" id="drop">Bỏ tệp đã tải</button>
-    <p><button type="button" class="alt" id="qtoggle">✏️ Sửa từng câu hỏi và đáp án</button></p><div id="qedit" class="hide"></div>
+    <p><button type="button" class="alt" id="htoggle">📝 Sửa nội dung lý thuyết</button> <button type="button" class="alt" id="qtoggle">✏️ Sửa từng câu hỏi và đáp án</button> <button type="button" class="alt" id="dlnow">⬇ Tải bản đang sửa (Word)</button></p>
+    <div id="hedit" class="hide"><p class="muted">Gõ, xoá, in đậm, tạo danh sách… ngay tại đây. Hình hiện dạng <code>[[img:mã]]</code>, công thức dạng <code>$...$</code>: giữ nguyên các đoạn này nếu muốn còn hình, công thức. Bấm "Xem trước" để xem kết quả, nhớ bấm "Lưu tài liệu".</p>
+    <p class="hbar"><button type="button" class="alt" data-c="bold"><b>B</b></button><button type="button" class="alt" data-c="italic"><i>I</i></button><button type="button" class="alt" data-c="underline"><u>U</u></button><button type="button" class="alt" data-c="insertUnorderedList">• Danh sách</button><button type="button" class="alt" data-c="insertOrderedList">1. Danh sách</button><button type="button" class="alt" data-b="h3">Tiêu đề</button><button type="button" class="alt" data-b="p">Đoạn thường</button><button type="button" class="alt" data-c="undo">↶</button><button type="button" class="alt" data-c="redo">↷</button></p>
+    <div id="hbox" contenteditable="true" class="lesson word" style="min-height:220px;max-height:60vh;overflow:auto;border:1px solid #cbd5e1;border-radius:8px;padding:10px;background:#fff"></div></div><div id="qedit" class="hide"></div>
     <label>Số phút học sinh phải đọc lý thuyết mới được luyện tập (0 = không bắt buộc)<input type="number" min="0" max="180" id="mins" value="${x.readMinutes ?? 5}"></label>
     <label><input type="checkbox" id="mix" ${x.shuffle === false ? '' : 'checked'}>Đảo câu và phương án mỗi lần làm</label></div>
     <label>Nội dung gõ thêm (không bắt buộc)<textarea id="text" placeholder="Gõ hoặc dán nội dung ôn tập">${esc(x.text)}</textarea></label>
@@ -574,7 +640,9 @@ function editLesson(x = { published: true, classes: [], images: {}, videos: [], 
     <label><input type="checkbox" id="pub" ${x.published ? 'checked' : ''}>Cho học sinh xem</label>
     <button class="alt" id="prev">Xem trước</button><button id="save">Lưu tài liệu</button></div><div id="preview"></div>`;
   fillReq(x);
-  const read = () => ({ id: x.id, program: $('#program').value, grade: $('#grade').value, title: $('#title').value, subject: $('#subject').value, text: $('#text').value,
+  let hdirty = false;
+  const syncHtml = () => { if (hdirty) { html = editorHtml($('#hbox')); hdirty = false; } };
+  const read = () => (syncHtml(), { id: x.id, program: $('#program').value, grade: $('#grade').value, title: $('#title').value, subject: $('#subject').value, text: $('#text').value,
     classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value), published: $('#pub').checked,
     html, quiz, points: { mc: $('#lpmc').value, tf: $('#ltf4').value, sa: $('#lpsa').value }, tfPts: [1, 2, 3, 4].map(k => $('#ltf' + k).value), pick: { mc: $('#lkmc').value, tf: $('#lktf').value, sa: $('#lksa').value }, maxTries: $('#maxt').value, showAnswers: $('#lsa').value, slides, embed: embedUrl($('#embed').value), embedRaw: $('#embed').value.trim(), topic: $('#topic').value, comps: compRead(), requires: reqRead(), pass: $('#pass').value, monitor: $('#lmon').checked, readMinutes: $('#mins').value, shuffle: $('#mix').checked,
     videos: $('#videos').value.split(/\s+/).filter(Boolean),
@@ -602,6 +670,12 @@ function editLesson(x = { published: true, classes: [], images: {}, videos: [], 
   $('#pdrop').onclick = () => { slides = []; for (const k of Object.keys(images)) if (/^s\d+_/.test(k)) delete images[k]; pinfo(); $('#preview').innerHTML = ''; };
   const qsum = () => { $('#qtoggle').textContent = `✏️ Sửa từng câu hỏi và đáp án (${quiz.length} câu)`; };
   const qopen = () => { quizEditor($('#qedit'), () => quiz, () => { qsum(); info(); }); };
+  const hopen = () => { $('#hbox').innerHTML = html || '<p></p>'; hdirty = false; };
+  $('#htoggle').onclick = () => { const b = $('#hedit'); if (b.classList.contains('hide')) { b.classList.remove('hide'); hopen(); } else { syncHtml(); b.classList.add('hide'); info(); } };
+  $('#hbox').oninput = () => { hdirty = true; };
+  $('#hedit').querySelector('.hbar').onmousedown = e => e.preventDefault(); // giữ vùng đang chọn khi bấm nút
+  $('#hedit').querySelector('.hbar').onclick = e => { const b = e.target.closest('button'); if (!b) return; $('#hbox').focus(); document.execCommand(b.dataset.c ? b.dataset.c : 'formatBlock', false, b.dataset.b || null); hdirty = true; };
+  $('#dlnow').onclick = guard(async () => downloadLesson(splitLesson(read())));
   $('#qtoggle').onclick = () => { const b = $('#qedit'); b.classList.toggle('hide'); if (!b.classList.contains('hide')) qopen(); };
   qsum();
   info();
@@ -614,11 +688,11 @@ function editLesson(x = { published: true, classes: [], images: {}, videos: [], 
       if (points.mc > 0) $('#lpmc').value = points.mc; if (points.sa > 0) $('#lpsa').value = points.sa;
       if (points.tf > 0) [.25, .5, .75, 1].forEach((v, k) => $('#ltf' + (k + 1)).value = +(points.tf * v).toFixed(4));
     }
-    qsum(); if (!$('#qedit').classList.contains('hide')) qopen();
+    qsum(); if (!$('#qedit').classList.contains('hide')) qopen(); if (!$('#hedit').classList.contains('hide')) hopen();
     if (!$('#title').value) $('#title').value = f.name.replace(/\.docx$/i, '');
     e.target.value = ''; info(); $('#prev').click();
   });
-  $('#drop').onclick = () => { html = ''; quiz = []; errors = []; info(); $('#preview').innerHTML = ''; };
+  $('#drop').onclick = () => { html = ''; hdirty = false; if (!$('#hedit').classList.contains('hide')) $('#hbox').innerHTML = '<p></p>'; quiz = []; errors = []; info(); $('#preview').innerHTML = ''; };
   const insert = s => { const t = $('#text'); t.setRangeText(s, t.selectionStart, t.selectionEnd, 'end'); };
   $('#pics').onchange = guard(async e => {
     let i = 0;
