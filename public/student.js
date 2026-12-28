@@ -32,11 +32,18 @@ addEventListener('popstate', ev => {
 });
 $('#hb').onclick = () => toHome();
 
+let prog = null, progDirty = true; // bài học em đã hoàn thành (chỉ lấy khi có bài đặt điều kiện mở)
+const lmon = { on: false, sheet: '', last: 0, n: 0 }; // giám sát phần luyện tập: chỉ đếm số lần rời màn hình
 async function home() {
-  clearTimeout(queueTimer); stopReading(); cleanup();
+  clearTimeout(queueTimer); stopReading(); cleanup(); lmon.on = false;
   if (extra) { extra = false; skipPop++; history.back(); }
   setView('home');
   const h = me.name ? await api('home', { cls: me.cls }) : { lessons: [], exams: [] };
+  if (me.name && (h.lessons.some(l => l.requires?.length) || h.exams.some(e => e.requires?.length)) && (progDirty || !prog)) {
+    try { prog = new Set((await api('progress', me)).done); progDirty = false; } catch { prog = prog || new Set(); }
+  }
+  const titles = Object.fromEntries(h.lessons.map(l => [l.id, l.title]));
+  const lockMsg = x => { const miss = (x.requires || []).filter(i => !prog?.has(i)); return miss.length ? 'Em cần hoàn thành ' + miss.map(i => `"${titles[i] || 'bài học trước'}"`).join(', ') + ' trước khi mở mục này.' : ''; };
   const list = m => h.exams.filter(e => e.mode === m).map(e => `
     <div class="card item"><b>${esc(e.title)}</b><div class="muted">${esc(e.subject)} · ${e.count} ${e.kind === 'code' ? 'bài lập trình' : 'câu'} · ${e.duration ? e.duration + ' phút' : 'không giới hạn giờ'}${e.classes.length ? ' · Lớp ' + esc(e.classes.join(', ')) : ''}${e.monitor ? ' · Có giám sát màn hình' : ''}${e.maxViolations ? ` · Rời màn hình ${e.maxViolations} lần sẽ bị thu bài` : ''}</div>
     <button data-id="${e.id}" data-mon="${e.monitor ? 1 : ''}" data-phone="${e.allowPhone ? 1 : ''}" data-closed="${e.closed ? 1 : ''}">${e.closed ? 'Xem điểm và đáp án' : e.waiting ? 'Vào phòng chờ' : m === 'exam' ? 'Vào thi / Xem kết quả' : 'Luyện tập'}</button>${e.waiting ? `<div class="muted">⏳ ${e.opensAt ? 'Bắt đầu lúc ' + new Date(e.opensAt).toLocaleString('vi') : 'Chờ giáo viên cho bắt đầu'}</div>` : ''}</div>`).join('') || '<p class="muted">Chưa có đề đang mở.</p>';
@@ -118,21 +125,24 @@ async function home() {
   const items = [...app.querySelectorAll('.ni')];
   items.forEach(n => n.querySelector('.nt').onclick = e => { e.stopPropagation(); const on = n.classList.contains('open'); items.forEach(x => x.classList.remove('open')); n.classList.toggle('open', !on); });
   document.onclick = e => { if (!e.target.closest('.ni')) items.forEach(x => x.classList.remove('open')); };
-  app.querySelectorAll('button[data-lesson]').forEach(b => b.onclick = () => openLesson(b.dataset.lesson));
-  app.querySelectorAll('button[data-id]').forEach(b => b.onclick = () => start(b));
+  const lockIt = (b, m) => { b.classList.add('lk'); b.title = m; b.prepend('🔒 '); b.onclick = () => alert(m); };
+  const byL = Object.fromEntries(h.lessons.map(l => [l.id, l])), byE = Object.fromEntries(h.exams.map(e => [e.id, e]));
+  app.querySelectorAll('button[data-lesson]').forEach(b => { const m = byL[b.dataset.lesson] && lockMsg(byL[b.dataset.lesson]); if (m) lockIt(b, m); else b.onclick = () => openLesson(b.dataset.lesson); });
+  app.querySelectorAll('button[data-id]').forEach(b => { const m = byE[b.dataset.id] && lockMsg(byE[b.dataset.id]); if (m) lockIt(b, m); else b.onclick = () => start(b); });
 }
 
 async function openLesson(id) {
   const err = $('#err'); err.textContent = '';
   const fail = m => { err.textContent = m; err.scrollIntoView({ block: 'center' }); };
   if (!me.name) return fail('Em hãy đăng nhập để xem bài.');
+  progDirty = true;
   try { showLesson(await api('lesson', { id, ...me })); }
   catch (e) { fail(e.message); }
 }
 
 let reading;
 const stopReading = () => clearInterval(reading);
-const leaveLesson = () => { stopReading(); $('#title').textContent = 'Thi trắc nghiệm online'; home(); };
+const leaveLesson = () => { stopReading(); lmon.on = false; stopStream(); $('#title').textContent = 'Thi trắc nghiệm online'; home(); };
 
 // Lý thuyết; đọc đủ số phút thì nút luyện tập mới mở (đồng hồ dừng khi rời trang)
 function showLesson(d) {
@@ -172,13 +182,15 @@ function showLesson(d) {
 // box: nơi hiện bài làm. Bài giảng trình chiếu làm ngay bên dưới slide, không chuyển trang
 async function doPractice(d, box = app) {
   stopReading();
-  const inline = box !== app;
+  const inline = box !== app, monitored = d.lesson.monitor === true;
   try {
+    if (monitored && !isPhone && !stream?.active) stream = await askScreen(); // chỉ khi giáo viên bật giám sát; máy tính bảng, điện thoại không phải chia sẻ
     const p = await api('practice', { ticket: d.ticket }), ans = p.questions.map(() => null);
+    if (monitored) { lmon.on = true; lmon.sheet = p.sheet; lmon.n = 0; stream?.getVideoTracks()[0]?.addEventListener('ended', () => { lmonHit(); $('#lmnote') && ($('#lmnote').textContent = '⚠️ Em đã dừng chia sẻ màn hình. Việc này được ghi lại. Em vào lại bài để chia sẻ tiếp.'); }); }
     const again = (inline ? '' : `<button class="alt" id="theory">Xem lại lý thuyết</button>`) + `<button class="alt" id="back">Về trang chủ</button>`;
     const bind = () => { $('#back').onclick = leaveLesson; if (!inline) $('#theory').onclick = () => showLesson({ ...d, waitLeft: 0 }); };
     const top = () => inline ? box.scrollIntoView({ behavior: 'smooth', block: 'start' }) : scrollTo(0, 0);
-    box.innerHTML = (inline ? '<h3>📝 Phần trắc nghiệm</h3>' : `<h3>${esc(d.lesson.title)}</h3>`) + p.questions.map((q, j) => `<section class="card"><p class="q"><b>Câu ${j + 1}.</b> ${rich(q.q, p.images)}</p>${questionBody(q, j, null, p.images)}</section>`).join('') +
+    box.innerHTML = (inline ? '<h3>📝 Phần trắc nghiệm</h3>' : `<h3>${esc(d.lesson.title)}</h3>`) + (monitored ? '<p class="muted" id="lmnote">🔴 Phần luyện tập này có giám sát màn hình. Nội dung ôn tập không thay đổi, thầy/cô chỉ xem số lần em rời màn hình.</p>' : '') + p.questions.map((q, j) => `<section class="card"><p class="q"><b>Câu ${j + 1}.</b> ${rich(q.q, p.images)}</p>${questionBody(q, j, null, p.images)}</section>`).join('') +
       `<div class="card"><button id="done">Nộp bài</button>${again}<p class="err" id="err"></p></div>`;
     mathify(box); top(); bind();
     box.oninput = e => readAnswer(e.target, p.questions, ans);
@@ -186,7 +198,7 @@ async function doPractice(d, box = app) {
       const miss = p.questions.filter((q, j) => !isDone(q, ans[j])).length;
       if (miss && !confirm(`Còn ${miss} câu chưa làm xong. Vẫn nộp bài?`)) return;
       try {
-        const r = await api('answer', { sheet: p.sheet, answers: ans });
+        const r = await api('answer', { sheet: p.sheet, answers: ans }); progDirty = true;
         box.innerHTML = `<div class="card"><h2>Kết quả luyện tập</h2><div class="score">${r.score}</div><button id="redo">Làm lại</button>${again}</div>` + answerView(r);
         mathify(box); top(); bind();
         $('#redo').onclick = () => doPractice(d, box);
@@ -197,6 +209,13 @@ async function doPractice(d, box = app) {
 
 // Điện thoại, máy tính bảng không chia sẻ được màn hình (iPad đời mới tự nhận là máy Mac)
 const isPhone = /Android|iPhone|iPod|iPad|Mobile/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+
+const lmonHit = () => {
+  const t = Date.now(); if (!lmon.on || !lmon.sheet || t - lmon.last < 3000 || lmon.n >= 60) return;
+  lmon.last = t; lmon.n++; api('lvio', { sheet: lmon.sheet }).catch(() => {});
+};
+document.addEventListener('visibilitychange', () => { if (document.hidden) lmonHit(); });
+window.addEventListener('blur', lmonHit);
 
 async function askScreen() {
   if (!navigator.mediaDevices?.getDisplayMedia) throw new Error('Đề này yêu cầu giám sát màn hình. Em hãy thi trên máy tính (Chrome hoặc Edge).');

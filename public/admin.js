@@ -89,6 +89,19 @@ async function keyPage(id) {
 
 const compList = x => [...new Set((Array.isArray(x?.comps) ? x.comps : x?.comp === '' || x?.comp == null ? [] : [Number(x.comp)]).map(Number).filter(n => n >= 0 && n <= 5))];
 const compSel = x => { const on = compList(x); return `<div style="grid-column:1/-1"><b>Miền năng lực số</b> <span class="muted">(chọn một hoặc nhiều miền; điểm bài này được tính vào mọi miền đã chọn, không chọn thì không tính)</span><div style="display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:4px">${COMP.map((n, i) => `<label style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" class="compck" value="${i}" ${on.includes(i) ? 'checked' : ''}> ${i + 1}. ${n}</label>`).join('')}</div></div>`; };
+// Điều kiện mở bài: tích các bài học em phải hoàn thành trước (danh sách tải một lần, dùng chung cho các biểu mẫu)
+let reqList = null, reqState = { loaded: false, keep: [] };
+const reqBox = () => `<div style="grid-column:1/-1"><b>Điều kiện mở</b> <span class="muted">(tích các bài học em phải hoàn thành trước khi mở mục này; không tích = mở tự do)</span><div id="reqbox" class="muted" style="max-height:170px;overflow:auto;border:1px solid #d6dbe6;border-radius:8px;padding:6px 10px;margin-top:4px">Đang tải danh sách bài…</div></div>`;
+async function fillReq(x) {
+  reqState = { loaded: false, keep: x.requires || [] };
+  try { reqList ||= (await call('lessons')).lessons; } catch { const b = $('#reqbox'); if (b) b.textContent = 'Chỉ tài khoản quản trị đặt được điều kiện mở. Điều kiện hiện có được giữ nguyên.'; return; }
+  const box = $('#reqbox'); if (!box) return;
+  const on = new Set(x.requires || []);
+  box.classList.remove('muted');
+  box.innerHTML = reqList.filter(l => l.id !== x.id).map(l => `<label style="display:flex;gap:6px;align-items:center;margin:2px 0"><input type="checkbox" class="reqck" value="${l.id}" ${on.has(l.id) ? 'checked' : ''}> ${esc(l.title)} <span class="muted">${esc(l.subject || '')}${l.pass ? ' · cần đạt ' + l.pass + ' điểm' : ''}</span></label>`).join('') || '<span class="muted">Chưa có bài học nào khác.</span>';
+  reqState.loaded = true;
+}
+const reqRead = () => reqState.loaded ? [...document.querySelectorAll('.reqck:checked')].map(c => c.value) : reqState.keep;
 const compRead = () => [...document.querySelectorAll('.compck:checked')].map(c => Number(c.value));
 
 function toText(e) {
@@ -318,6 +331,7 @@ function edit(e) {
   app.innerHTML = `<div class="card"><h2>${e ? 'Sửa đề' : 'Tạo đề mới'}</h2><div class="grid">
     <label>Tên đề<input id="title" value="${esc(x.title || '')}"></label><label>Môn<input id="subject" list="sj" value="${esc(x.subject || '')}"><datalist id="sj">${(data.catalog || []).map(m => `<option value="${esc(m)}">`).join('')}</datalist></label>${groupSelects(x)}
     ${compSel(x)}
+    ${reqBox()}
     <label>Loại<select id="mode">${opt('exam', x.mode, 'Kiểm tra')}${opt('practice', x.mode, 'Ôn tập (làm nhiều lần, xem đáp án)')}</select></label>
     <label>Thời gian (phút, 0 = không giới hạn)<input type="number" min="0" id="duration" value="${x.duration}"></label>
     <label>Xem đáp án<select id="showAnswers">${opt('now', x.showAnswers, 'Cho xem ngay khi nộp')}${opt('never', x.showAnswers, 'Không cho xem')}${opt('all', x.showAnswers, 'Cho xem khi tất cả thi xong')}</select></label>
@@ -337,6 +351,7 @@ function edit(e) {
     <div class="card"><h3>Nội dung đề</h3><p class="muted">Tải file Word (.docx) hoặc dán văn bản. Đáp án đúng: gạch chân chữ cái A/B/C/D trong Word, hoặc thêm dấu * phía trước, hoặc dòng "Đáp án: B". Công thức gõ dạng $...$ (LaTeX); công thức Equation của Word cần đổi sang LaTeX hoặc chụp thành ảnh.</p>
     <input type="file" id="file" accept=".docx,.txt"><textarea id="text" placeholder="${esc(SAMPLE)}">${e ? esc(toText(e)) : ''}</textarea>
     <button class="alt" id="prev">Xem trước</button><button id="save">Lưu đề</button><button class="alt" id="sample">Chèn đề mẫu</button><div id="preview"></div></div>`;
+  fillReq(x);
   $('#sample').onclick = () => $('#text').value = SAMPLE;
   $('#file').onchange = guard(async ev => {
     const f = ev.target.files[0]; if (!f) return;
@@ -367,7 +382,7 @@ function edit(e) {
     const used = JSON.stringify(p.questions), time = id => $(id).value ? new Date($(id).value).getTime() : 0;
     const exam = { id: x.id, program: $('#program').value, grade: $('#grade').value, title: $('#title').value, subject: $('#subject').value, mode: $('#mode').value, duration: $('#duration').value,
       showAnswers: $('#showAnswers').value, opensAt: time('#opensAt'), closesAt: time('#closesAt'),
-      pick: { mc: $('#nmc').value, tf: $('#ntf').value, sa: $('#nsa').value }, maxViolations: $('#maxVio').value, tabKick: $('#tabKick').checked, comps: compRead(),
+      pick: { mc: $('#nmc').value, tf: $('#ntf').value, sa: $('#nsa').value }, maxViolations: $('#maxVio').value, tabKick: $('#tabKick').checked, comps: compRead(), requires: reqRead(),
       points: { mc: $('#pmc').value, tf: $('#tf4').value, sa: $('#psa').value }, tfPts: [1, 2, 3, 4].map(k => $('#tf' + k).value), classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value),
       shuffleQ: $('#shuffleQ').checked, shuffleA: $('#shuffleA').checked, monitor: $('#monitor').checked, allowPhone: $('#allowPhone').checked, lobby: x.lobby !== false, open: !!x.open,
       questions: p.questions, images: Object.fromEntries(Object.entries(images).filter(([k]) => used.includes(`[[img:${k}]]`))) };
@@ -528,7 +543,9 @@ function editLesson(x = { published: true, classes: [], images: {}, videos: [], 
   let html = x.html || '', quiz = x.quiz || [], points = x.points, errors = [], slides = x.slides || [];
   app.innerHTML = `<div class="card"><h2>${x.id ? 'Sửa tài liệu' : 'Thêm tài liệu ôn tập'}</h2><div class="grid">
     <label>Tên bài<input id="title" value="${esc(x.title || '')}"></label><label>Môn<input id="subject" list="sj" value="${esc(x.subject || '')}"><datalist id="sj">${(data.catalog || []).map(m => `<option value="${esc(m)}">`).join('')}</datalist></label>
-    <label>Mục hiển thị cho học sinh<select id="topic"><option value="">Ôn tập (theo chương trình, khối)</option><option value="ai" ${x.topic === 'ai' ? 'selected' : ''}>🤖 Học AI</option></select></label>${compSel(x)}${groupSelects(x)}</div>
+    <label>Mục hiển thị cho học sinh<select id="topic"><option value="">Ôn tập (theo chương trình, khối)</option><option value="ai" ${x.topic === 'ai' ? 'selected' : ''}>🤖 Học AI</option></select></label>${compSel(x)}${reqBox()}
+    <label>Điểm tối thiểu để tính là hoàn thành bài này (thang 10; 0 = chỉ cần làm xong phần luyện tập một lần)<input type="number" min="0" max="10" step="0.5" id="pass" value="${x.pass || 0}"></label>
+    <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="lmon" ${x.monitor ? 'checked' : ''}> Giám sát màn hình khi làm phần luyện tập <span class="muted">(chỉ ghi lại em rời màn hình, không đổi nội dung ôn tập)</span></label>${groupSelects(x)}</div>
     <div class="card"><h3>🎞 Bài giảng trình chiếu (PowerPoint .ppt / .pptx)</h3>
     <p class="muted">Bài giảng được chiếu <b>đúng như tệp gốc</b> (giữ hiệu ứng, chuyển slide, âm thanh) bằng PowerPoint trực tuyến. Có 3 cách, chỉ cần làm một:<br>
     <b>1. Bài giảng chạy ngay trên trang web (nên dùng):</b> gửi tệp .ppt/.pptx cho Claude, bài được chuyển thành ảnh từng slide và đặt vào thư mục <code>public/bai-giang</code>. Ở đây chỉ cần gõ <b>tên bài</b>, ví dụ <code>bai-a1-du-lieu-thong-tin</code>. Học sinh xem trong trang với nút Lùi, Tiến, Toàn màn hình, Thoát (không hiện thanh của Google). Hiệu ứng động không có.<br><b>2. Liên kết Google Trình chiếu:</b> mở bài trong Google Slides → Tệp → Chia sẻ → "Bất kỳ ai có đường liên kết đều xem được" → dán liên kết.<br>
@@ -547,9 +564,10 @@ function editLesson(x = { published: true, classes: [], images: {}, videos: [], 
     <label>Video: mỗi dòng một đường link YouTube hoặc Google Drive<textarea id="videos" style="min-height:90px">${esc(x.videos.join('\n'))}</textarea></label>
     <label><input type="checkbox" id="pub" ${x.published ? 'checked' : ''}>Cho học sinh xem</label>
     <button class="alt" id="prev">Xem trước</button><button id="save">Lưu tài liệu</button></div><div id="preview"></div>`;
+  fillReq(x);
   const read = () => ({ id: x.id, program: $('#program').value, grade: $('#grade').value, title: $('#title').value, subject: $('#subject').value, text: $('#text').value,
     classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value), published: $('#pub').checked,
-    html, quiz, points, slides, embed: embedUrl($('#embed').value), embedRaw: $('#embed').value.trim(), topic: $('#topic').value, comps: compRead(), readMinutes: $('#mins').value, shuffle: $('#mix').checked,
+    html, quiz, points, slides, embed: embedUrl($('#embed').value), embedRaw: $('#embed').value.trim(), topic: $('#topic').value, comps: compRead(), requires: reqRead(), pass: $('#pass').value, monitor: $('#lmon').checked, readMinutes: $('#mins').value, shuffle: $('#mix').checked,
     videos: $('#videos').value.split(/\s+/).filter(Boolean),
     images: Object.fromEntries(Object.entries(images).filter(([k]) => ($('#text').value + html + JSON.stringify(quiz) + JSON.stringify(slides)).includes(`[[img:${k}]]`))) });
   const info = () => {
@@ -628,26 +646,27 @@ async function lessonStats() {
     <h3>Tổng hợp theo lớp</h3><div id="byc"></div><h3>Chi tiết từng học sinh</h3><div id="bys"></div></div>`;
   let rows = [];
   const compute = () => {
-    const ids = $('#sl').value ? [$('#sl').value] : st.lessons.map(l => l.id), only = $('#sc').value;
+    const ids = $('#sl').value ? [$('#sl').value] : st.lessons.map(l => l.id), only = $('#sc').value, mon = ids.some(id => st.lessons.find(l => l.id === id)?.monitor);
     rows = [...people.entries()].filter(([, p]) => !only || p.cls === only).map(([k, p]) => {
-      let read = 0, took = 0, tries = 0, best = null, studied = false; const firsts = [], seconds = [], lasts = [];
+      let read = 0, took = 0, tries = 0, best = null, studied = false, vio = 0; const firsts = [], seconds = [], lasts = [];
       for (const id of ids) {
         const d = st.data[id] || {}, r = d.read?.[k], t = d.tries?.[k] || [];
         if (r) { read += r.sec; studied = true; }
+        vio += Number(d.vio?.[k]) || 0;
         for (const x of t) took += x.took || 0;
         tries += t.length;
         if (t.length) { studied = true; firsts.push(t[0].score); lasts.push(t[t.length - 1].score); if (t[1]) seconds.push(t[1].score); const mx = Math.max(...t.map(x => x.score)); best = best == null ? mx : Math.max(best, mx); }
       }
       const first = avg(firsts), second = avg(seconds);
-      return { ...p, read, took, tries, best, studied, first, second, last: avg(lasts), gain: first != null && second != null ? avg(ids.map(id => { const t = st.data[id]?.tries?.[k]; return t?.[1] ? t[1].score - t[0].score : null; }).filter(x => x != null)) : null };
+      return { ...p, read, took, tries, best, studied, vio, first, second, last: avg(lasts), gain: first != null && second != null ? avg(ids.map(id => { const t = st.data[id]?.tries?.[k]; return t?.[1] ? t[1].score - t[0].score : null; }).filter(x => x != null)) : null };
     }).sort((a, b) => a.cls.localeCompare(b.cls, 'vi', { numeric: true }) || a.name.split(' ').pop().localeCompare(b.name.split(' ').pop(), 'vi') || a.name.localeCompare(b.name, 'vi'));
     const byClass = {};
     for (const r of rows) (byClass[r.cls] ||= []).push(r);
     $('#byc').innerHTML = `<table><tr><th>Lớp</th><th>Sĩ số</th><th>Đã học</th><th>Đã làm bài</th><th>Tổng giờ học</th><th>TB đọc / em</th><th>TB lần 1</th><th>TB lần 2</th><th>Tăng (lần 2 − lần 1)</th></tr>` +
       Object.entries(byClass).map(([c, l]) => { const s = l.filter(r => r.studied);
         return `<tr><td><b>${esc(c)}</b></td><td>${l.length}</td><td>${s.length}</td><td>${l.filter(r => r.tries).length}</td><td>${dur(l.reduce((a, r) => a + r.read + r.took, 0))}</td><td>${dur(avg(s.map(r => r.read)) || 0)}</td><td>${num(avg(l.filter(r => r.first != null).map(r => r.first)))}</td><td>${num(avg(l.filter(r => r.second != null).map(r => r.second)))}</td><td>${num(avg(l.filter(r => r.gain != null).map(r => r.gain)))}</td></tr>`; }).join('') + '</table>';
-    $('#bys').innerHTML = `<table><tr><th>Lớp</th><th>Mã</th><th>Họ và tên</th><th>Đọc lý thuyết</th><th>Làm bài</th><th>Tổng thời gian học</th><th>Số lần làm</th><th>Lần 1</th><th>Lần 2</th><th>Cao nhất</th><th>Lần cuối</th></tr>` +
-      rows.map(r => `<tr class="${r.studied ? '' : 'muted'}"><td>${esc(r.cls)}</td><td>${esc(r.code)}</td><td>${esc(r.name)}</td><td>${dur(r.read)}</td><td>${dur(r.took)}</td><td><b>${dur(r.read + r.took)}</b></td><td>${r.tries || '—'}</td><td>${num(r.first)}</td><td>${num(r.second)}</td><td>${num(r.best)}</td><td>${num(r.last)}</td></tr>`).join('') + '</table>';
+    $('#bys').innerHTML = `<table><tr><th>Lớp</th><th>Mã</th><th>Họ và tên</th><th>Đọc lý thuyết</th><th>Làm bài</th><th>Tổng thời gian học</th><th>Số lần làm</th><th>Lần 1</th><th>Lần 2</th><th>Cao nhất</th><th>Lần cuối</th>${mon ? '<th>Rời màn hình</th>' : ''}</tr>` +
+      rows.map(r => `<tr class="${r.studied ? '' : 'muted'}"><td>${esc(r.cls)}</td><td>${esc(r.code)}</td><td>${esc(r.name)}</td><td>${dur(r.read)}</td><td>${dur(r.took)}</td><td><b>${dur(r.read + r.took)}</b></td><td>${r.tries || '—'}</td><td>${num(r.first)}</td><td>${num(r.second)}</td><td>${num(r.best)}</td><td>${num(r.last)}</td>${mon ? `<td>${r.vio || '—'}</td>` : ''}</tr>`).join('') + '</table>';
   };
   $('#sc').onchange = $('#sl').onchange = compute;
   $('#sr').onclick = guard(lessonStats); $('#sb').onclick = guard(lessons);

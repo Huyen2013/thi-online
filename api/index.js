@@ -325,6 +325,30 @@ async function readLeft(lesson, k, opening) {
   return Math.max(0, Math.ceil(need_ - sec - 2));
 }
 
+// Điều kiện mở bài: học sinh phải hoàn thành các bài học đứng trước.
+// Hoàn thành bài có phần luyện tập = điểm cao nhất >= điểm đạt giáo viên đặt (0 = làm xong một lần); bài không có luyện tập = đã mở đọc.
+// Bài đã xoá hoặc chưa đăng thì không chặn. Mỗi lần kiểm tra chỉ một lượt gọi Upstash cho tất cả các bài cần.
+const reqOf = (v, self) => [...new Set((Array.isArray(v) ? v : []).map(String).filter(x => /^[\w-]{1,40}$/.test(x) && x !== self))].slice(0, 10);
+async function doneMap(sKey, ids) {
+  ids = [...new Set(ids)]; if (!ids.length) return {};
+  const all = await hall('lessons');
+  const r = await pipe(ids.map(id => ['HGET', (all[id]?.count ? 'try:' : 'read:') + id, sKey]));
+  return Object.fromEntries(ids.map((id, i) => {
+    const l = all[id]; if (!l || !l.published) return [id, true];
+    if (!r[i]) return [id, false];
+    if (!l.count) return [id, true];
+    const tries = JSON.parse(r[i]); return [id, tries.length > 0 && Math.max(...tries.map(t => t.score)) >= (l.pass || 0)];
+  }));
+}
+async function needDone(target, who) {
+  const reqs = target.requires || []; if (!reqs.length) return;
+  const m = await doneMap(who.sKey, reqs), left = reqs.filter(id => !m[id]); if (!left.length) return;
+  const all = await hall('lessons');
+  throw new Fail('Em cần hoàn thành ' + left.map(id => '"' + all[id].title + '"').join(', ') + ' trước khi mở mục này.', 403);
+}
+const lvGap = new Map();
+const reqIds = async (v, self) => { const all = await allH('lessons'); return reqOf(v, self).filter(i => all[i]); };
+
 const student = {
   async signin({ name, cls, code }) {
     const known = Object.keys(await classesNow());
@@ -364,12 +388,30 @@ const student = {
     return { lessons,
       exams: [...Object.values(exams).filter(examOpen), ...closed].sort((a, b) => b.createdAt - a.createdAt).map(e => ({
         id: e.id, title: e.title, subject: e.subject, mode: e.mode, kind: e.kind || 'quiz', duration: e.duration,
-        classes: e.classes, ...groupOf(e), monitor: e.monitor, allowPhone: e.allowPhone !== false, maxViolations: maxVio(e), count: total(e), closed: !examOpen(e), waiting: examOpen(e) && waiting(e), opensAt: e.opensAt || 0 })) };
+        classes: e.classes, requires: e.requires || [], ...groupOf(e), monitor: e.monitor, allowPhone: e.allowPhone !== false, maxViolations: maxVio(e), count: total(e), closed: !examOpen(e), waiting: examOpen(e) && waiting(e), opensAt: e.opensAt || 0 })) };
+  },
+
+  // Học sinh đã hoàn thành những bài nào (chỉ các bài đang là điều kiện của bài khác)
+  async progress({ name, cls, code }) {
+    const who = await identify({ classes: [] }, { name, cls, code });
+    const [lessons, exams] = await Promise.all([hall('lessons'), hall('exams')]), ids = new Set();
+    for (const x of [...Object.values(lessons).filter(l => l.published), ...Object.values(exams)]) (x.requires || []).forEach(i => ids.add(i));
+    const m = await doneMap(who.sKey, [...ids]);
+    return { done: Object.keys(m).filter(k => m[k]) };
+  },
+
+  // Giám sát phần luyện tập: chỉ ghi số lần em rời màn hình, không đổi gì trong bài
+  async lvio({ sheet }) {
+    const t = unseal(sheet), m = (await hall('lessons'))[t.id], now = Date.now();
+    if (!m?.monitor || !t.who || now - (lvGap.get(t.who.sKey) || 0) < 2000) return {};
+    lvGap.set(t.who.sKey, now); if (lvGap.size > 4000) for (const [k, v] of lvGap) if (now - v > 60000) lvGap.delete(k);
+    await redis('HINCRBY', 'lv:' + t.id, t.who.sKey, 1); return {};
   },
 
   async lesson({ id, name, cls, code }) {
     const l = await lessonData(id);
     const who = await identify({ classes: [], mode: 'practice', subject: l.subject }, { name, cls, code });
+    await needDone(l, who);
     await track(who, 'tailieu');
     const { quiz, shuffle, points, ...shown } = l; // không gửi câu hỏi, đáp án khi đang đọc
     return { lesson: { ...shown, count: quiz?.length || 0 }, waitLeft: await readLeft(l, who.sKey, true),
@@ -433,6 +475,7 @@ const student = {
     need(exam && examOpen(exam), 'Đề thi đang đóng.');
     const who = await identify(exam, { name, cls, code });
     ({ name, cls } = who);
+    await needDone(exam, who);
     const practice = exam.mode === 'practice';
     const onPhone = !!phone || ctx.phone;
     need(!onPhone || !exam.monitor || exam.allowPhone !== false, 'Đề này chỉ cho thi trên máy tính.');
@@ -765,7 +808,7 @@ async function saveCodeExam(e) {
     title: String(e.title).trim(), subject: String(e.subject || ''), ...groupOf(e), mode: e.mode === 'practice' ? 'practice' : 'exam',
     duration: e.mode === 'practice' ? 0 : num(e.duration, 45, 0, 600), classes: (e.classes || []).map(String), open: !!e.open, lobby: e.mode !== 'practice' && e.lobby !== false,
     scoring: 'sum', publish: e.publish === true, showTests: e.showTests === true, shareCode: e.shareCode === true, allowRedo: e.allowRedo === true, monitor: e.mode !== 'practice' && !!e.monitor, allowPhone: false, showAnswers: 'never', opensAt: num(e.opensAt, 0, 0, 1e15), closesAt: num(e.closesAt, 0, 0, 1e15),
-    maxViolations: count(e.maxViolations) ?? 2, tabKick: e.tabKick === true, comps: compsOf(e.comps ?? e.comp), problems, questions: [], images: {}, points: { mc: 0, tf: 0, sa: 0 }, pick: {} };
+    maxViolations: count(e.maxViolations) ?? 2, tabKick: e.tabKick === true, comps: compsOf(e.comps ?? e.comp), requires: await reqIds(e.requires), problems, questions: [], images: {}, points: { mc: 0, tf: 0, sa: 0 }, pick: {} };
   out.hold = lobbyOn(out) && (out.open && !old?.open ? true : !!old?.hold);
   if (out.open && !old?.open && out.opensAt && out.opensAt < Date.now() - 12 * 3600000) out.opensAt = 0;
   await setH('exams', out.id, out);
@@ -866,9 +909,9 @@ const admin = {
   // Thống kê học tập: thời gian đọc, thời gian làm bài, các lần làm của từng học sinh
   async lessonStats() {
     const lessons = Object.values(await allH('lessons')).sort((a, b) => b.createdAt - a.createdAt);
-    const [seen, classes, ...rest] = await Promise.all([allH('seen'), allH('classes'), ...lessons.flatMap(l => [allH('read:' + l.id), allH('try:' + l.id)])]);
-    return { seen, lessons: lessons.map(l => ({ id: l.id, title: l.title, program: l.program, grade: l.grade, count: l.count, readMinutes: l.readMinutes })),
-      data: Object.fromEntries(lessons.map((l, i) => [l.id, { read: rest[2 * i], tries: rest[2 * i + 1] }])) };
+    const [seen, classes, ...rest] = await Promise.all([allH('seen'), allH('classes'), ...lessons.flatMap(l => [allH('read:' + l.id), allH('try:' + l.id), l.monitor ? allH('lv:' + l.id) : {}])]);
+    return { seen, lessons: lessons.map(l => ({ id: l.id, title: l.title, program: l.program, grade: l.grade, count: l.count, readMinutes: l.readMinutes, monitor: l.monitor === true })),
+      data: Object.fromEntries(lessons.map((l, i) => [l.id, { read: rest[3 * i], tries: rest[3 * i + 1], vio: rest[3 * i + 2] }])) };
   },
   // Đo tốc độ: vùng đặt máy chủ và thời gian máy chủ gọi cơ sở dữ liệu
   async speed() {
@@ -905,9 +948,14 @@ const admin = {
       videos: (l.videos || []).map(v => String(v).trim()).filter(v => /^https:\/\//.test(v)).slice(0, 30),
       quiz, shuffle: l.shuffle !== false, points: { mc: p(l.points?.mc, .25), tf: p(l.points?.tf, 1), sa: p(l.points?.sa, .25) } });
     need(body.length <= 900000, 'Tài liệu quá nặng. Hãy bớt ảnh hoặc tách thành nhiều bài.');
-    const meta = { id: old?.id || randomUUID().slice(0, 8), createdAt: old?.createdAt || Date.now(), title: String(l.title).trim().slice(0, 150),
+    const lid = old?.id || randomUUID().slice(0, 8), requires = await reqIds(l.requires, lid);
+    if (requires.length) { // không cho điều kiện vòng tròn (A cần B, B cần A)
+      const g = await allH('lessons'); g[lid] = { requires }; const seen = new Set(), walk = i => { if (i === lid) return true; if (seen.has(i)) return false; seen.add(i); return (g[i]?.requires || []).some(walk); };
+      need(!requires.some(walk), 'Điều kiện bị vòng tròn: bài được chọn lại đang cần chính bài này.');
+    }
+    const meta = { id: lid, createdAt: old?.createdAt || Date.now(), title: String(l.title).trim().slice(0, 150),
       subject: String(l.subject || '').slice(0, 50), ...groupOf(l), classes: (l.classes || []).map(String), published: !!l.published,
-      topic: l.topic === 'ai' ? 'ai' : '', comps: compsOf(l.comps ?? l.comp), slideCount: slides.length, deck: !!embed, count: quiz.length, readMinutes: Math.min(Math.max(Number(l.readMinutes) || 0, 0), 180), updatedAt: Date.now() };
+      topic: l.topic === 'ai' ? 'ai' : '', requires, pass: Math.min(Math.max(Number(l.pass) || 0, 0), 10), monitor: l.monitor === true, comps: compsOf(l.comps ?? l.comp), slideCount: slides.length, deck: !!embed, count: quiz.length, readMinutes: Math.min(Math.max(Number(l.readMinutes) || 0, 0), 180), updatedAt: Date.now() };
     await redis('SET', 'lesson:' + meta.id, body);
     await setH('lessons', meta.id, meta);
     // Sửa câu hỏi hoặc đáp án: chấm lại luôn các bài học sinh đã làm
@@ -916,7 +964,7 @@ const admin = {
     if (old && (JSON.stringify(oldBody.quiz || []) !== JSON.stringify(quiz) || JSON.stringify(oldBody.points) !== JSON.stringify(pts))) regraded = await regrade(meta.id, quiz, pts);
     return { id: meta.id, regraded };
   },
-  async deleteLesson({ id }) { await redis('HDEL', 'lessons', String(id)); await redis('DEL', 'lesson:' + id, 'read:' + id, 'try:' + id); return {}; },
+  async deleteLesson({ id }) { await redis('HDEL', 'lessons', String(id)); await redis('DEL', 'lesson:' + id, 'read:' + id, 'try:' + id, 'lv:' + id); return {}; },
   async overview(_, ctx) {
     const exams = Object.values(await hall('exams')).filter(e => canExam(ctx.who, e)).sort((a, b) => b.createdAt - a.createdAt);
     let [classes, subj, lessons] = await Promise.all([hall('classes'), hall('csubj'), hall('lessons')]);
@@ -1019,7 +1067,7 @@ const admin = {
       shuffleQ: !!e.shuffleQ, shuffleA: !!e.shuffleA, monitor: e.mode !== 'practice' && !!e.monitor, allowPhone: e.allowPhone !== false,
       showAnswers: ['now', 'never', 'all'].includes(e.showAnswers) ? e.showAnswers : 'never',
       opensAt: num(e.opensAt, 0), closesAt: num(e.closesAt, 0),
-      pick: { mc: count(e.pick?.mc), tf: count(e.pick?.tf), sa: count(e.pick?.sa) }, maxViolations: count(e.maxViolations) ?? 2, tabKick: e.tabKick === true, comps: compsOf(e.comps ?? e.comp), ...tfFields(e),
+      pick: { mc: count(e.pick?.mc), tf: count(e.pick?.tf), sa: count(e.pick?.sa) }, maxViolations: count(e.maxViolations) ?? 2, tabKick: e.tabKick === true, comps: compsOf(e.comps ?? e.comp), requires: await reqIds(e.requires), ...tfFields(e),
       points: { mc: num(e.points?.mc, .25), tf: tfFields(e).tfPts ? Math.max(...tfFields(e).tfPts) : num(e.points?.tf, 1), sa: num(e.points?.sa, .25) },
       questions: e.questions, images: e.images || {} };
     need(total(out), 'Số câu mỗi phần đang bằng 0 hết. Hãy nhập lại.');

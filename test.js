@@ -785,3 +785,39 @@ console.log('KIỂM TRA SỬA ĐÁP ÁN VÀ CHẤM LẠI ĐẠT');
   assert.equal((await call('competency')).code, 401);
   console.log('KIỂM TRA NĂNG LỰC SỐ ĐẠT');
 }
+// Điều kiện mở bài (33 xong mới sang 34, 34 xong mới làm ôn tập) và giám sát phần luyện tập
+{
+  await call('saveClass', { token, cls: 'PR1', students: [{ code: 'P1', name: 'Hồ Văn Phúc' }] });
+  await call('saveClassSubjects', { token, cls: 'PR1', subjects: ['Tin'] });
+  const mkq = k => [{ type: 'mc', q: 'Q' + k, opts: ['đúng', 'sai'], ans: 0 }];
+  const A = await call('saveLesson', { token, lesson: { title: 'Bài 33', subject: 'Tin', html: '<p>a</p>', quiz: mkq(1), readMinutes: 0, pass: 5, published: true } });
+  const B = await call('saveLesson', { token, lesson: { title: 'Bài 34', subject: 'Tin', html: '<p>b</p>', quiz: mkq(2), readMinutes: 0, requires: [A.id], monitor: true, published: true } });
+  assert.equal(A.code, 200, JSON.stringify(A)); assert.equal(B.code, 200, JSON.stringify(B));
+  const bm = (await call('lessons', { token })).lessons.find(x => x.id === B.id);
+  assert.deepEqual(bm.requires, [A.id]); assert.equal(bm.monitor, true); assert.equal((await call('lessons', { token })).lessons.find(x => x.id === A.id).pass, 5);
+  assert.equal((await call('saveLesson', { token, lesson: { id: A.id, title: 'Bài 33', subject: 'Tin', html: '<p>a</p>', quiz: mkq(1), pass: 5, requires: [B.id], published: true } })).code, 400, 'điều kiện vòng tròn bị chặn');
+  const E = await call('saveExam', { token, exam: { title: 'Ôn tập sau 34', subject: 'Tin', mode: 'practice', open: true, questions: [{ type: 'mc', q: 'q', opts: ['a', 'b'], ans: 0 }], requires: [B.id], points: { mc: .25, tf: 1, sa: .25 } } });
+  const me = { name: 'Hồ Văn Phúc', cls: 'PR1' };
+  assert.equal((await call('lesson', { id: B.id, ...me })).code, 403, 'chưa xong bài 33 thì chưa mở bài 34');
+  assert.equal((await call('start', { examId: E.id, ...me, device: 'device-pr1' })).code, 403, 'chưa xong bài 34 thì chưa làm ôn tập');
+  assert.deepEqual((await call('progress', me)).done, []);
+  const doLesson = async (id, pick) => { const o = await call('lesson', { id, ...me }); assert.equal(o.code, 200, JSON.stringify(o)); const pr = await call('practice', { ticket: o.ticket }); const q = pr.questions[0]; const ans = [q.opts.indexOf(pick)]; return { o, pr, r: await call('answer', { sheet: pr.sheet, answers: ans }) }; };
+  const w = await doLesson(A.id, 'sai'); assert.equal(w.r.score, 0);
+  assert.deepEqual((await call('progress', me)).done, [], 'điểm thấp hơn mức đạt thì chưa hoàn thành');
+  assert.equal((await call('lesson', { id: B.id, ...me })).code, 403);
+  await doLesson(A.id, 'đúng');
+  assert.deepEqual((await call('progress', me)).done, [A.id]);
+  const b = await doLesson(B.id, 'đúng'); assert.equal(b.r.score, 10);
+  assert.deepEqual((await call('progress', me)).done.sort(), [A.id, B.id].sort());
+  assert.equal((await call('start', { examId: E.id, ...me, device: 'device-pr1' })).code, 200, 'xong bài 34 thì làm được ôn tập');
+  // giám sát phần luyện tập: chỉ đếm số lần rời màn hình
+  await call('lvio', { sheet: b.pr.sheet }); await call('lvio', { sheet: b.pr.sheet });
+  const st = await call('lessonStats', { token }); assert.equal(Object.values(st.data[B.id].vio)[0], 1, 'các lần báo dồn dập trong 2 giây chỉ tính một');
+  assert.equal(st.lessons.find(x => x.id === B.id).monitor, true);
+  assert.equal(st.data[A.id].vio && Object.keys(st.data[A.id].vio).length, 0, 'bài không bật giám sát thì không ghi');
+  const a0 = await doLesson(A.id, 'đúng'); await call('lvio', { sheet: a0.pr.sheet });
+  assert.equal(Object.keys((await call('lessonStats', { token })).data[A.id].vio || {}).length, 0);
+  await call('saveLesson', { token, lesson: { id: A.id, title: 'Bài 33', subject: 'Tin', html: '<p>a</p>', quiz: mkq(1), published: false } });
+  assert.equal((await call('lesson', { id: B.id, ...{ name: 'Hồ Văn Phúc', cls: 'PR1' } })).code, 200, 'bài điều kiện không còn đăng thì không chặn');
+}
+console.log('KIỂM TRA ĐIỀU KIỆN MỞ BÀI VÀ GIÁM SÁT ĐẠT');
