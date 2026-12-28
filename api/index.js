@@ -191,6 +191,7 @@ function subRows(exam, att, res) {
   }).filter(Boolean);
 }
 // Bốn mức điểm Phần II (đúng 1/2/3/4 ý); thiếu hoặc sai thì để trống để dùng cách tính cũ
+const asked = l => Object.values(drawCounts({ questions: l.quiz || [], pick: l.pick })).reduce((a, b) => a + b, 0);
 const tfFields = e => { const t = Array.isArray(e.tfPts) ? e.tfPts.map(v => v === '' || v == null ? NaN : Number(v)) : null; return t && t.length === 4 && t.every(v => Number.isFinite(v) && v >= 0 && v <= 100) && Math.max(...t) > 0 ? { tfPts: t } : {}; };
 // Chấm lại điểm các bài trắc nghiệm đã nộp theo đáp án, điểm và cách tính hiện tại (bài giáo viên đã sửa điểm tay thì giữ nguyên)
 const compOf = v => v === '' || v == null || !Number.isInteger(Number(v)) || Number(v) < 0 || Number(v) > 5 ? null : Number(v);
@@ -284,7 +285,7 @@ function unseal(t) {
 }
 
 // Chấm lại các lần luyện tập đã ghi theo câu hỏi, đáp án hiện tại (ghép theo mã câu; câu đã xoá thì bỏ qua)
-async function regrade(id, quiz, points) {
+async function regrade(id, quiz, points, tfPts) {
   const all = await allH('try:' + id), byId = new Map(quiz.map((q, i) => [q.id, i]));
   let total = 0, changed = 0, noAnswers = 0;
   for (const [k, list] of Object.entries(all)) {
@@ -299,7 +300,7 @@ async function regrade(id, quiz, points) {
       }
       if (!layout.length) continue;
       total++;
-      const s = grade({ questions: quiz, points }, layout, answers).score;
+      const s = grade({ questions: quiz, points, tfPts }, layout, answers).score;
       if (s !== a.score) { a.score = s; dirty = true; changed++; }
     }
     if (dirty) await setH('try:' + id, k, list);
@@ -413,8 +414,10 @@ const student = {
     const who = await identify({ classes: [], mode: 'practice', subject: l.subject }, { name, cls, code });
     await needDone(l, who);
     await track(who, 'tailieu');
-    const { quiz, shuffle, points, ...shown } = l; // không gửi câu hỏi, đáp án khi đang đọc
-    return { lesson: { ...shown, count: quiz?.length || 0 }, waitLeft: await readLeft(l, who.sKey, true),
+    const { quiz, shuffle, points, tfPts, pick, ...shown } = l; // không gửi câu hỏi, đáp án khi đang đọc
+    // Chỉ đọc số lần đã làm khi giáo viên có giới hạn (không giới hạn thì không tốn lệnh nào)
+    const used = l.maxTries > 0 && quiz?.length ? (await getH('try:' + l.id, who.sKey) || []).length : 0;
+    return { lesson: { ...shown, count: quiz?.length || 0, ask: asked(l) }, used, waitLeft: await readLeft(l, who.sKey, true),
       ticket: seal({ id: l.id, who, until: Date.now() + 12 * 3600000 }) };
   },
 
@@ -427,8 +430,9 @@ const student = {
     const t = unseal(ticket), l = await lessonData(t.id);
     need(l.quiz?.length, 'Bài này chưa có phần luyện tập.');
     need(!await readLeft(l, t.who.sKey), 'Em cần đọc đủ thời gian phần lý thuyết trước.');
+    if (l.maxTries > 0) need((await getH('try:' + l.id, t.who.sKey) || []).length < l.maxTries, `Em đã làm hết ${l.maxTries} lần luyện tập của bài này.`, 403);
     await track(t.who, 'luyen');
-    const layout = makeLayout({ questions: l.quiz, shuffleQ: l.shuffle, shuffleA: l.shuffle });
+    const layout = makeLayout({ questions: l.quiz, shuffleQ: l.shuffle, shuffleA: l.shuffle, pick: l.pick });
     return { questions: publicQuestions({ questions: l.quiz }, layout), images: l.images,
       sheet: seal({ id: l.id, layout, ids: layout.map(x => l.quiz[x.qi].id), at: l.updatedAt, who: t.who, iat: Date.now(), nonce: randomUUID(), until: Date.now() + 12 * 3600000 }) };
   },
@@ -438,18 +442,21 @@ const student = {
     // Giáo viên chỉ sửa chữ hoặc đáp án thì em vẫn nộp được; thêm, bớt, đổi dạng câu thì phải làm lại
     const stable = t.ids && t.layout.every((x, j) => { const q = l.quiz[x.qi]; return q && q.id === t.ids[j] && x.order.length === (q.type === 'mc' ? q.opts.length : q.type === 'tf' ? q.items.length : 0); });
     need(stable || l.updatedAt === t.at, 'Giáo viên vừa sửa bài. Em bấm làm lại.');
-    const quiz = { questions: l.quiz, points: l.points };
+    const quiz = { questions: l.quiz, points: l.points, tfPts: l.tfPts };
     const { score } = grade(quiz, t.layout, answers);
+    let used = 0;
     // Ghi lại từng lần làm (lần 1, lần 2…) để thống kê; bấm nộp hai lần cùng một phiếu chỉ tính một lần
     if (t.who) {
       const old = await getH('try:' + l.id, t.who.sKey) || [];
+      used = old.length;
       if (!old.some(x => x.n === t.nonce)) {
+        need(!(l.maxTries > 0 && old.length >= l.maxTries), `Em đã làm hết ${l.maxTries} lần luyện tập của bài này.`, 403);
         const clean = v => Number.isInteger(v) ? v : typeof v === 'string' ? v.slice(0, 60) : Array.isArray(v) ? v.slice(0, 8).map(Boolean) : null;
         old.push({ n: t.nonce, score, at: Date.now(), it: t.layout.map((x, j) => ({ id: l.quiz[x.qi]?.id, o: x.order, a: clean(answers?.[j]) })), took: Math.round(Math.min(Math.max(0, (Date.now() - t.iat) / 1000), 3600)) });
-        await setH('try:' + l.id, t.who.sKey, old.slice(-30));
+        await setH('try:' + l.id, t.who.sKey, old.slice(-30)); used = old.length;
       }
     }
-    return { score, review: review(quiz, t.layout, Array.isArray(answers) ? answers : []), images: l.images };
+    return { score, used, review: review(quiz, t.layout, Array.isArray(answers) ? answers : []), images: l.images };
   },
 
   // Đã nộp bài thì chỉ trả điểm và đáp án, không tạo bài mới
@@ -930,7 +937,7 @@ const admin = {
     const l = splitLesson(raw);
     const quiz = Array.isArray(l.quiz) ? l.quiz : [];
     quiz.forEach((q, i) => need(validQuestion(q), 'Câu luyện tập ' + (i + 1) + ' chưa hợp lệ.'));
-    const p = (v, d) => Number(v) > 0 ? Number(v) : d;
+    const p = (v, d) => Number(v) > 0 ? Number(v) : d, cnt = v => v === '' || v == null || !(Number(v) >= 0) ? null : Math.floor(Number(v));
     // Mỗi câu có mã riêng để chấm lại bài đã làm khi giáo viên sửa; tải lại cả tệp thì câu cùng vị trí, cùng dạng giữ mã cũ
     const old = l.id ? await getH('lessons', String(l.id)) : null;
     const oldBody = old ? JSON.parse(await redis('GET', 'lesson:' + old.id) || '{}') : {};
@@ -946,7 +953,8 @@ const admin = {
     const slides = (Array.isArray(l.slides) ? l.slides : []).slice(0, 120).map(s => ({ title: String(s?.title || '').slice(0, 200), body: String(s?.body || '').slice(0, 6000) }));
     const body = JSON.stringify({ embed, embedRaw: String(l.embedRaw || '').slice(0, 1200), slides, text: String(l.text || ''), html: String(l.html || ''), images: l.images || {},
       videos: (l.videos || []).map(v => String(v).trim()).filter(v => /^https:\/\//.test(v)).slice(0, 30),
-      quiz, shuffle: l.shuffle !== false, points: { mc: p(l.points?.mc, .25), tf: p(l.points?.tf, 1), sa: p(l.points?.sa, .25) } });
+      quiz, shuffle: l.shuffle !== false, ...tfFields(l), pick: { mc: cnt(l.pick?.mc), tf: cnt(l.pick?.tf), sa: cnt(l.pick?.sa) },
+      points: { mc: p(l.points?.mc, .25), tf: tfFields(l).tfPts ? Math.max(...tfFields(l).tfPts) : p(l.points?.tf, 1), sa: p(l.points?.sa, .25) } });
     need(body.length <= 900000, 'Tài liệu quá nặng. Hãy bớt ảnh hoặc tách thành nhiều bài.');
     const lid = old?.id || randomUUID().slice(0, 8), requires = await reqIds(l.requires, lid);
     if (requires.length) { // không cho điều kiện vòng tròn (A cần B, B cần A)
@@ -955,13 +963,13 @@ const admin = {
     }
     const meta = { id: lid, createdAt: old?.createdAt || Date.now(), title: String(l.title).trim().slice(0, 150),
       subject: String(l.subject || '').slice(0, 50), ...groupOf(l), classes: (l.classes || []).map(String), published: !!l.published,
-      topic: l.topic === 'ai' ? 'ai' : '', requires, pass: Math.min(Math.max(Number(l.pass) || 0, 0), 10), monitor: l.monitor === true, comps: compsOf(l.comps ?? l.comp), slideCount: slides.length, deck: !!embed, count: quiz.length, readMinutes: Math.min(Math.max(Number(l.readMinutes) || 0, 0), 180), updatedAt: Date.now() };
+      topic: l.topic === 'ai' ? 'ai' : '', requires, pass: Math.min(Math.max(Number(l.pass) || 0, 0), 10), maxTries: Math.min(Math.max(Math.floor(Number(l.maxTries)) || 0, 0), 30), monitor: l.monitor === true, comps: compsOf(l.comps ?? l.comp), slideCount: slides.length, deck: !!embed, count: quiz.length, ask: asked({ quiz, pick: JSON.parse(body).pick }), readMinutes: Math.min(Math.max(Number(l.readMinutes) || 0, 0), 180), updatedAt: Date.now() };
     await redis('SET', 'lesson:' + meta.id, body);
     await setH('lessons', meta.id, meta);
     // Sửa câu hỏi hoặc đáp án: chấm lại luôn các bài học sinh đã làm
     let regraded = null;
-    const pts = JSON.parse(body).points;
-    if (old && (JSON.stringify(oldBody.quiz || []) !== JSON.stringify(quiz) || JSON.stringify(oldBody.points) !== JSON.stringify(pts))) regraded = await regrade(meta.id, quiz, pts);
+    const nb = JSON.parse(body), pts = nb.points;
+    if (old && (JSON.stringify(oldBody.quiz || []) !== JSON.stringify(quiz) || JSON.stringify(oldBody.points) !== JSON.stringify(pts) || JSON.stringify(oldBody.tfPts || null) !== JSON.stringify(nb.tfPts || null))) regraded = await regrade(meta.id, quiz, pts, nb.tfPts);
     return { id: meta.id, regraded };
   },
   async deleteLesson({ id }) { await redis('HDEL', 'lessons', String(id)); await redis('DEL', 'lesson:' + id, 'read:' + id, 'try:' + id, 'lv:' + id); return {}; },
