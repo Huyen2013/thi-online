@@ -273,7 +273,9 @@ async function readLessonFile(file, images) {
   // Bỏ dấu * đánh dấu gạch chân trong phần lý thuyết (nếu có)
   const theory = nodes.slice(0, at).map(n => { const c = n.cloneNode(true); c.querySelectorAll('u').forEach(u => { if (u.firstChild?.textContent === '*') u.firstChild.remove(); }); return c.outerHTML; }).join('');
   const rest = linesOf(nodes.slice(at)), parsed = parseExam(rest);
-  return { html: theory, quiz: parsed.questions, errors: parsed.errors, points: sectionPoints(rest, parsed.questions) };
+  // Giữ nguyên phông, cỡ, màu chữ, canh lề… của phần kiến thức (tắt được bằng ô chọn); không đọc được thì dùng cách cũ
+  const keep = document.getElementById('keepfmt'), fm = !keep || keep.checked ? await docxTheory(file, images, t => PRACTICE_HEAD.test(t), t => /^\s*(PHẦN\s+I(?![IVX])|Câu\s*1\b)/i.test(t)) : null;
+  return { html: fm || theory, quiz: parsed.questions, errors: parsed.errors, points: sectionPoints(rest, parsed.questions) };
 }
 
 // Sửa từng câu hỏi luyện tập: nội dung, phương án, đáp án đúng, giải thích
@@ -561,14 +563,15 @@ const downloadLesson = l => saveBlob(new Blob(['\ufeff', lessonDoc(l)], { type: 
 
 // ---- Soạn lại phần lý thuyết ngay trên web: giữ đúng các thẻ mà trang học sinh cho phép ----
 function editorHtml(root) {
-  const map = { B: 'strong', STRONG: 'strong', I: 'em', EM: 'em', U: 'u', S: 's', STRIKE: 's', SUP: 'sup', SUB: 'sub', P: 'p', DIV: 'p', H1: 'h1', H2: 'h2', H3: 'h3', H4: 'h4', UL: 'ul', OL: 'ol', LI: 'li', TABLE: 'table', THEAD: 'thead', TBODY: 'tbody', TR: 'tr', TD: 'td', TH: 'th', BR: 'br' };
+  const map = { B: 'strong', STRONG: 'strong', I: 'em', EM: 'em', U: 'u', S: 's', STRIKE: 's', SUP: 'sup', SUB: 'sub', P: 'p', DIV: 'p', H1: 'h1', H2: 'h2', H3: 'h3', H4: 'h4', UL: 'ul', OL: 'ol', LI: 'li', TABLE: 'table', THEAD: 'thead', TBODY: 'tbody', TR: 'tr', TD: 'td', TH: 'th', BR: 'br', SPAN: 'span' };
   const walk = n => [...n.childNodes].map(c => {
     if (c.nodeType === 3) return c.textContent.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\u00a0/g, ' ');
     if (c.nodeType !== 1 || /^(SCRIPT|STYLE|IFRAME)$/.test(c.tagName)) return '';
     const tag = map[c.tagName]; if (!tag) return walk(c);
     if (tag === 'br') return '<br>';
     const span = ['colspan', 'rowspan'].map(a => /^\d+$/.test(c.getAttribute(a) || '') ? ` ${a}="${c.getAttribute(a)}"` : '').join('');
-    return `<${tag}${span}>${walk(c)}</${tag}>`;
+    const start = tag === 'ol' && /^\d{1,4}$/.test(c.getAttribute('start') || '') ? ` start="${c.getAttribute('start')}"` : '';
+    return `<${tag}${span}${start}${styleAttr(c)}>${walk(c)}</${tag}>`;
   }).join('');
   return walk(root);
 }
@@ -627,6 +630,7 @@ function editLesson(x = { published: true, classes: [], images: {}, videos: [], 
     <input type="file" id="pptx" accept=".pptx"><p id="pinfo"></p><button class="alt" id="pdrop">Bỏ phần chữ và hình đã lấy</button></details></div>
     <p><b>Dành cho lớp</b> (chỉ để ghi chú)<br>${Object.keys(data.classes).map(c => `<label style="display:inline;margin-right:14px"><input type="checkbox" class="cl" value="${esc(c)}" ${x.classes.includes(c) ? 'checked' : ''}>${esc(c)}</label>`).join('') || '<span class="muted">Chưa có lớp.</span>'}</p>
     <div class="card"><h3>Tải nguyên tệp ôn tập (Word .docx)</h3><p class="muted">Tệp gồm <b>phần kiến thức</b> rồi đến <b>phần luyện tập</b> (bắt đầu bằng "PHẦN B" hoặc "LUYỆN TẬP"). Đáp án: gạch chân chữ cái đầu. Giải thích: thêm dòng "Giải thích: ..." ngay dưới các phương án.</p>
+    <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="keepfmt" checked> Giữ nguyên phông chữ, cỡ chữ, màu chữ, canh lề, thụt lề, danh sách, bảng của phần kiến thức</label>
     <input type="file" id="whole" accept=".docx"><p id="info"></p><button class="alt" id="drop">Bỏ tệp đã tải</button>
     <p><button type="button" class="alt" id="htoggle">📝 Sửa nội dung lý thuyết</button> <button type="button" class="alt" id="qtoggle">✏️ Sửa từng câu hỏi và đáp án</button> <button type="button" class="alt" id="dlnow">⬇ Tải bản đang sửa (Word)</button></p>
     <div id="hedit" class="hide"><p class="muted">Gõ, xoá, in đậm, tạo danh sách… ngay tại đây. Hình hiện dạng <code>[[img:mã]]</code>, công thức dạng <code>$...$</code>: giữ nguyên các đoạn này nếu muốn còn hình, công thức. Bấm "Xem trước" để xem kết quả, nhớ bấm "Lưu tài liệu".</p>

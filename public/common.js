@@ -49,8 +49,14 @@ const store = {
 };
 const explainHtml = (t, images) => t ? `<div class="explain">💡 <b>Giải thích:</b> ${rich(t, images)}</div>` : '';
 // Chỉ giữ các thẻ trình bày của tài liệu Word, bỏ mọi thuộc tính lạ
+// Kiểu chữ, đoạn được giữ khi tải tệp Word lên (chỉ các thuộc tính an toàn này)
+const STYLE_OK = (() => { const len = /^-?\d+(\.\d+)?(pt|px|em)$/, pos = /^\d+(\.\d+)?(pt|px)$/, col = /^(#[0-9a-f]{3,8}|[a-z]{3,20}|rgb\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*\))$/i;
+  return { 'font-family': /^[\p{L}\d ,'\-]{1,120}$/u, 'font-size': /^\d+(\.\d+)?(pt|px|em|%)$/, color: col, 'background-color': col, 'text-align': /^(left|right|center|justify)$/, 'text-indent': len, 'margin-left': len,
+    'margin-top': pos, 'margin-bottom': pos, 'line-height': /^\d+(\.\d+)?$/, width: /^\d+(\.\d+)?%$/, 'vertical-align': /^(top|middle|bottom)$/, 'list-style-type': /^(decimal|upper-alpha|lower-alpha|upper-roman|lower-roman|disc|circle|square)$/ }; })();
+const safeStyle = s => String(s || '').split(';').map(d => { const i = d.indexOf(':'); if (i < 0) return ''; const k = d.slice(0, i).trim().toLowerCase(), v = d.slice(i + 1).trim().replace(/"/g, "'"); return STYLE_OK[k]?.test(v) ? k + ':' + v : ''; }).filter(Boolean).join(';');
+const styleAttr = n => { const v = safeStyle(n.getAttribute('style')); return v ? ` style="${v}"` : ''; };
 function cleanHtml(html, images) {
-  const ok = /^(P|H[1-6]|UL|OL|LI|TABLE|THEAD|TBODY|TR|TD|TH|STRONG|EM|U|BR|SUP|SUB|S)$/;
+  const ok = /^(P|H[1-6]|UL|OL|LI|TABLE|THEAD|TBODY|TR|TD|TH|STRONG|EM|U|BR|SUP|SUB|S|SPAN)$/;
   const doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
   const walk = n => [...n.childNodes].map(c => {
     if (c.nodeType === 3) return rich(c.textContent, images);
@@ -59,7 +65,8 @@ function cleanHtml(html, images) {
     const tag = c.tagName.toLowerCase();
     if (tag === 'br') return '<br>';
     const span = ['colspan', 'rowspan'].map(a => /^\d+$/.test(c.getAttribute(a) || '') ? ` ${a}="${c.getAttribute(a)}"` : '').join('');
-    return `<${tag}${span}>${walk(c)}</${tag}>`;
+    const start = tag === 'ol' && /^\d{1,4}$/.test(c.getAttribute('start') || '') ? ` start="${c.getAttribute('start')}"` : '';
+    return `<${tag}${span}${start}${styleAttr(c)}>${walk(c)}</${tag}>`;
   }).join('');
   return walk(doc.body);
 }
