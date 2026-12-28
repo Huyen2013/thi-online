@@ -546,6 +546,7 @@ function editLesson(x = { published: true, classes: [], images: {}, videos: [], 
     <label>Mục hiển thị cho học sinh<select id="topic"><option value="">Ôn tập (theo chương trình, khối)</option><option value="ai" ${x.topic === 'ai' ? 'selected' : ''}>🤖 Học AI</option></select></label>${compSel(x)}${reqBox()}
     <label>Điểm tối thiểu để tính là hoàn thành bài này (thang 10; 0 = chỉ cần làm xong phần luyện tập một lần)<input type="number" min="0" max="10" step="0.5" id="pass" value="${x.pass || 0}"></label>
     <label>Số lần học sinh được làm phần luyện tập (0 = không giới hạn)<input type="number" min="0" max="30" step="1" id="maxt" value="${x.maxTries || 0}"></label>
+    <label>Xem đáp án sau khi nộp phần luyện tập<select id="lsa"><option value="now" ${(x.showAnswers || 'now') === 'now' ? 'selected' : ''}>Cho xem ngay khi nộp</option><option value="never" ${x.showAnswers === 'never' ? 'selected' : ''}>Không cho xem</option><option value="last" ${x.showAnswers === 'last' ? 'selected' : ''}>Chỉ cho xem khi em đã làm hết số lần (cần đặt số lần)</option></select></label>
     <div class="card" style="grid-column:1/-1"><h3>Cách tính điểm phần luyện tập</h3><p class="muted">Giống đề thi: điểm cuối quy về thang 10 theo tổng số câu học sinh làm. Tải tệp Word có ghi điểm từng phần thì các ô này tự điền, vẫn sửa được.</p><div class="grid">
     <label>Điểm mỗi câu Phần I<input type="number" step="0.05" min="0" id="lpmc" value="${x.points?.mc ?? 0.25}"></label>
     <label>Điểm mỗi câu Phần III<input type="number" step="0.05" min="0" id="lpsa" value="${x.points?.sa ?? 0.25}"></label>
@@ -575,7 +576,7 @@ function editLesson(x = { published: true, classes: [], images: {}, videos: [], 
   fillReq(x);
   const read = () => ({ id: x.id, program: $('#program').value, grade: $('#grade').value, title: $('#title').value, subject: $('#subject').value, text: $('#text').value,
     classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value), published: $('#pub').checked,
-    html, quiz, points: { mc: $('#lpmc').value, tf: $('#ltf4').value, sa: $('#lpsa').value }, tfPts: [1, 2, 3, 4].map(k => $('#ltf' + k).value), pick: { mc: $('#lkmc').value, tf: $('#lktf').value, sa: $('#lksa').value }, maxTries: $('#maxt').value, slides, embed: embedUrl($('#embed').value), embedRaw: $('#embed').value.trim(), topic: $('#topic').value, comps: compRead(), requires: reqRead(), pass: $('#pass').value, monitor: $('#lmon').checked, readMinutes: $('#mins').value, shuffle: $('#mix').checked,
+    html, quiz, points: { mc: $('#lpmc').value, tf: $('#ltf4').value, sa: $('#lpsa').value }, tfPts: [1, 2, 3, 4].map(k => $('#ltf' + k).value), pick: { mc: $('#lkmc').value, tf: $('#lktf').value, sa: $('#lksa').value }, maxTries: $('#maxt').value, showAnswers: $('#lsa').value, slides, embed: embedUrl($('#embed').value), embedRaw: $('#embed').value.trim(), topic: $('#topic').value, comps: compRead(), requires: reqRead(), pass: $('#pass').value, monitor: $('#lmon').checked, readMinutes: $('#mins').value, shuffle: $('#mix').checked,
     videos: $('#videos').value.split(/\s+/).filter(Boolean),
     images: Object.fromEntries(Object.entries(images).filter(([k]) => ($('#text').value + html + JSON.stringify(quiz) + JSON.stringify(slides)).includes(`[[img:${k}]]`))) });
   const info = () => {

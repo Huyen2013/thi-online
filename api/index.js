@@ -456,7 +456,9 @@ const student = {
         await setH('try:' + l.id, t.who.sKey, old.slice(-30)); used = old.length;
       }
     }
-    return { score, used, review: review(quiz, t.layout, Array.isArray(answers) ? answers : []), images: l.images };
+    // Cho xem đáp án: ngay (mặc định), không cho xem, hoặc chỉ khi em đã dùng hết số lần làm
+    const show = l.showAnswers === 'never' ? false : l.showAnswers === 'last' ? l.maxTries > 0 && used >= l.maxTries : true;
+    return { score, used, hidden: !show, ...(show ? { review: review(quiz, t.layout, Array.isArray(answers) ? answers : []), images: l.images } : {}) };
   },
 
   // Đã nộp bài thì chỉ trả điểm và đáp án, không tạo bài mới
@@ -963,7 +965,7 @@ const admin = {
     }
     const meta = { id: lid, createdAt: old?.createdAt || Date.now(), title: String(l.title).trim().slice(0, 150),
       subject: String(l.subject || '').slice(0, 50), ...groupOf(l), classes: (l.classes || []).map(String), published: !!l.published,
-      topic: l.topic === 'ai' ? 'ai' : '', requires, pass: Math.min(Math.max(Number(l.pass) || 0, 0), 10), maxTries: Math.min(Math.max(Math.floor(Number(l.maxTries)) || 0, 0), 30), monitor: l.monitor === true, comps: compsOf(l.comps ?? l.comp), slideCount: slides.length, deck: !!embed, count: quiz.length, ask: asked({ quiz, pick: JSON.parse(body).pick }), readMinutes: Math.min(Math.max(Number(l.readMinutes) || 0, 0), 180), updatedAt: Date.now() };
+      topic: l.topic === 'ai' ? 'ai' : '', requires, pass: Math.min(Math.max(Number(l.pass) || 0, 0), 10), maxTries: Math.min(Math.max(Math.floor(Number(l.maxTries)) || 0, 0), 30), showAnswers: ['never', 'last'].includes(l.showAnswers) ? l.showAnswers : 'now', monitor: l.monitor === true, comps: compsOf(l.comps ?? l.comp), slideCount: slides.length, deck: !!embed, count: quiz.length, ask: asked({ quiz, pick: JSON.parse(body).pick }), readMinutes: Math.min(Math.max(Number(l.readMinutes) || 0, 0), 180), updatedAt: Date.now() };
     await redis('SET', 'lesson:' + meta.id, body);
     await setH('lessons', meta.id, meta);
     // Sửa câu hỏi hoặc đáp án: chấm lại luôn các bài học sinh đã làm
