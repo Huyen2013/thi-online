@@ -170,6 +170,7 @@ function editCode(e) {
       <label>Loại đề<select id="mode"><option value="exam" ${x.mode !== 'practice' ? 'selected' : ''}>Kiểm tra (nộp một lần, có giám sát)</option><option value="practice" ${x.mode === 'practice' ? 'selected' : ''}>Ôn tập (học sinh nộp bao nhiêu lần cũng được, chấm ngay)</option></select></label>
       <label>Tên đề<input id="title" value="${esc(x.title || '')}"></label>
       ${compSel(x)}
+      ${reqBox()}
       <label>Môn<input id="subject" list="sj" value="${esc(x.subject || '')}"><datalist id="sj">${(data.catalog || []).map(m => `<option value="${esc(m)}">`).join('')}</datalist></label>
       ${groupSelects(x)}
       <label>Thời gian (phút, 0 = không giới hạn)<input type="number" min="0" id="duration" value="${x.duration}"></label>
@@ -183,12 +184,13 @@ function editCode(e) {
       <p><b>Lớp được thi</b> (không chọn = tất cả)<br>${Object.keys(data.classes).map(c => `<label style="display:inline;margin-right:14px"><input type="checkbox" class="cl" value="${esc(c)}" ${(x.classes || []).includes(c) ? 'checked' : ''}>${esc(c)}</label>`).join('') || '<span class="muted">Chưa có lớp.</span>'}</p></div>
       <p id="sumpts" class="muted"></p>
       <div id="probs"></div><div class="card"><button class="alt" id="addp">+ Thêm bài</button> <button class="alt" id="bulkd">📄 Nạp nhiều đề bài (mỗi tệp một bài)</button><input type="file" id="bulkdf" multiple accept=".docx,.doc,.pdf" hidden> <button class="alt" id="bulkz">📦 Nạp test nhiều bài từ 1 zip (mỗi thư mục một bài)</button><input type="file" id="bulkzf" accept=".zip" hidden> <button id="save">Lưu đề</button> <button class="alt" id="cancel">Huỷ</button></div>`;
+    fillReq(x);
     $('#probs').innerHTML = problems.map((p, i) => problemCard(p, i)).join('');
     bind();
   };
   const grab = () => {
     // Lưu lại những gì đang gõ trước khi vẽ lại giao diện
-    if ($('#title')) Object.assign(x, { program: $('#program').value, grade: $('#grade').value, title: $('#title').value, subject: $('#subject').value, duration: $('#duration').value, maxViolations: $('#maxVio').value, tabKick: $('#tabKick').checked, comps: compRead(),
+    if ($('#title')) Object.assign(x, { program: $('#program').value, grade: $('#grade').value, title: $('#title').value, subject: $('#subject').value, duration: $('#duration').value, maxViolations: $('#maxVio').value, tabKick: $('#tabKick').checked, comps: compRead(), requires: reqRead(),
       opensAt: $('#opensAt').value ? new Date($('#opensAt').value).getTime() : 0, closesAt: $('#closesAt').value ? new Date($('#closesAt').value).getTime() : 0,
       monitor: $('#monitor').checked, shareCode: $('#shareCode').checked, allowRedo: $('#allowRedo').checked, publish: $('#publish').checked, showTests: $('#showTests').checked, mode: $('#mode').value, classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value) });
     problems.forEach((p, i) => {
@@ -289,7 +291,7 @@ function editCode(e) {
     $('#save').onclick = guard(async () => {
       grab();
       const time = id => $(id).value ? new Date($(id).value).getTime() : 0;
-      const exam = { id: x.id, kind: 'code', program: $('#program').value, grade: $('#grade').value, title: $('#title').value, subject: $('#subject').value, duration: $('#duration').value, maxViolations: $('#maxVio').value, tabKick: $('#tabKick').checked, comps: compRead(),
+      const exam = { id: x.id, kind: 'code', program: $('#program').value, grade: $('#grade').value, title: $('#title').value, subject: $('#subject').value, duration: $('#duration').value, maxViolations: $('#maxVio').value, tabKick: $('#tabKick').checked, comps: compRead(), requires: reqRead(),
         opensAt: time('#opensAt'), closesAt: time('#closesAt'), monitor: $('#monitor').checked, shareCode: $('#shareCode').checked, allowRedo: $('#allowRedo').checked, publish: $('#publish').checked, showTests: $('#showTests').checked, mode: $('#mode').value, lobby: x.lobby !== false, open: !!x.open,
         classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value), problems };
       // Mỗi bài tải bộ test lên riêng (chỉ bài nào có thay đổi), rồi mới lưu đề nên không bị giới hạn dung lượng
