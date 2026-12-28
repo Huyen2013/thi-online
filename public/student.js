@@ -203,7 +203,7 @@ async function doPractice(d, box = app) {
         const r = await api('answer', { sheet: p.sheet, answers: ans }); progDirty = true;
         const max = d.lesson.maxTries || 0; if (max) d.used = Math.max(r.used || 0, d.used || 0);
         const left = max ? max - d.used : Infinity;
-        box.innerHTML = `<div class="card"><h2>Kết quả luyện tập</h2><div class="score">${r.score}</div><p class="muted">Điểm tính trên thang 10 theo ${p.questions.length} câu.${max ? ` Em đã làm ${d.used}/${max} lần.` : ''}</p>${left > 0 ? '<button id="redo">Làm lại</button>' : '<p class="muted">🔒 Em đã làm hết số lần luyện tập.</p>'}${again}</div>` + answerView(r);
+        box.innerHTML = `<div class="card"><h2>Kết quả luyện tập</h2><div class="score">${r.score}</div><p class="muted">Điểm tính trên thang 10 theo ${p.questions.length} câu.${max ? ` Em đã làm ${d.used}/${max} lần.` : ''}</p>${left > 0 ? '<button id="redo">Làm lại</button>' : '<p class="muted">🔒 Em đã làm hết số lần luyện tập.</p>'}${again}</div>` + (r.hidden ? '<div class="card"><p class="muted">Thầy/cô chưa cho xem đáp án phần này.</p></div>' : answerView(r));
         mathify(box); top(); bind();
         if (left > 0) $('#redo').onclick = () => doPractice(d, box);
       } catch (e) { $('#err').textContent = e.message; }

@@ -853,3 +853,18 @@ console.log('KIỂM TRA ĐIỀU KIỆN MỞ BÀI VÀ GIÁM SÁT ĐẠT');
   assert.equal((await call('lesson', { id: L.id, ...me })).used, 0, 'không giới hạn thì không đếm');
 }
 console.log('KIỂM TRA SỐ LẦN LÀM VÀ CÁCH TÍNH ĐIỂM PHẦN LUYỆN TẬP ĐẠT');
+{
+  const cur = (await call('getLesson', { token, id: (await call('lessons', { token })).lessons.find(x => x.title === 'Luyện số lần').id })).lesson;
+  const me = { name: 'Lê Thị Tâm', cls: 'PR2' };
+  const once = async () => { const o = await call('lesson', { id: cur.id, ...me }); const pr = await call('practice', { ticket: o.ticket }); return call('answer', { sheet: pr.sheet, answers: pr.questions.map(q => q.type === 'mc' ? 0 : [true, true, true, true]) }); };
+  await call('saveLesson', { token, lesson: { ...cur, maxTries: 0, showAnswers: 'never' } });
+  const a = await once(); assert.equal(a.code, 200); assert.equal(a.hidden, true); assert.equal(a.review, undefined); assert.equal(typeof a.score, 'number');
+  await call('saveLesson', { token, lesson: { ...cur, maxTries: 0, showAnswers: 'now' } });
+  assert.ok((await once()).review, 'mặc định cho xem ngay');
+  await call('saveLesson', { token, lesson: { ...cur, maxTries: 30, showAnswers: 'now' } });
+  const tries = (await call('lesson', { id: cur.id, ...me })).used;
+  await call('saveLesson', { token, lesson: { ...cur, maxTries: tries + 2, showAnswers: 'last' } });
+  const r1 = await once(); assert.equal(r1.hidden, true, 'chưa hết lần thì chưa hiện');
+  const r2 = await once(); assert.equal(r2.hidden, false); assert.ok(r2.review, 'lần cuối thì hiện đáp án');
+}
+console.log('KIỂM TRA XEM ĐÁP ÁN PHẦN LUYỆN TẬP ĐẠT');
