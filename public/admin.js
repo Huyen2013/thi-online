@@ -545,6 +545,14 @@ function editLesson(x = { published: true, classes: [], images: {}, videos: [], 
     <label>Tên bài<input id="title" value="${esc(x.title || '')}"></label><label>Môn<input id="subject" list="sj" value="${esc(x.subject || '')}"><datalist id="sj">${(data.catalog || []).map(m => `<option value="${esc(m)}">`).join('')}</datalist></label>
     <label>Mục hiển thị cho học sinh<select id="topic"><option value="">Ôn tập (theo chương trình, khối)</option><option value="ai" ${x.topic === 'ai' ? 'selected' : ''}>🤖 Học AI</option></select></label>${compSel(x)}${reqBox()}
     <label>Điểm tối thiểu để tính là hoàn thành bài này (thang 10; 0 = chỉ cần làm xong phần luyện tập một lần)<input type="number" min="0" max="10" step="0.5" id="pass" value="${x.pass || 0}"></label>
+    <label>Số lần học sinh được làm phần luyện tập (0 = không giới hạn)<input type="number" min="0" max="30" step="1" id="maxt" value="${x.maxTries || 0}"></label>
+    <div class="card" style="grid-column:1/-1"><h3>Cách tính điểm phần luyện tập</h3><p class="muted">Giống đề thi: điểm cuối quy về thang 10 theo tổng số câu học sinh làm. Tải tệp Word có ghi điểm từng phần thì các ô này tự điền, vẫn sửa được.</p><div class="grid">
+    <label>Điểm mỗi câu Phần I<input type="number" step="0.05" min="0" id="lpmc" value="${x.points?.mc ?? 0.25}"></label>
+    <label>Điểm mỗi câu Phần III<input type="number" step="0.05" min="0" id="lpsa" value="${x.points?.sa ?? 0.25}"></label>
+    ${[1, 2, 3, 4].map(k => `<label>Phần II: đúng ${k} ý<input type="number" min="0" step="0.05" id="ltf${k}" value="${tfT(x)[k - 1]}"></label>`).join('')}</div>
+    <p class="muted">Điền nhanh Phần II theo điểm đúng 4 ý: <button type="button" class="alt" id="ltfEven">Chia đều (25-50-75-100%)</button> <button type="button" class="alt" id="ltf25">Thang 2025 (10-25-50-100%)</button></p>
+    <p class="muted">Số câu mỗi lần làm, rút ngẫu nhiên từ ngân hàng câu (để trống = tất cả, 0 = bỏ phần đó)</p><div class="grid">
+    ${[['mc', 'I'], ['tf', 'II'], ['sa', 'III']].map(([t, r]) => `<label>Số câu Phần ${r}<input type="number" min="0" step="1" id="lk${t}" value="${x.pick?.[t] ?? ''}" placeholder="Tất cả"></label>`).join('')}</div></div>
     <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="lmon" ${x.monitor ? 'checked' : ''}> Giám sát màn hình khi làm phần luyện tập <span class="muted">(chỉ ghi lại em rời màn hình, không đổi nội dung ôn tập)</span></label>${groupSelects(x)}</div>
     <div class="card"><h3>🎞 Bài giảng trình chiếu (PowerPoint .ppt / .pptx)</h3>
     <p class="muted">Bài giảng được chiếu <b>đúng như tệp gốc</b> (giữ hiệu ứng, chuyển slide, âm thanh) bằng PowerPoint trực tuyến. Có 3 cách, chỉ cần làm một:<br>
@@ -567,7 +575,7 @@ function editLesson(x = { published: true, classes: [], images: {}, videos: [], 
   fillReq(x);
   const read = () => ({ id: x.id, program: $('#program').value, grade: $('#grade').value, title: $('#title').value, subject: $('#subject').value, text: $('#text').value,
     classes: [...document.querySelectorAll('.cl:checked')].map(c => c.value), published: $('#pub').checked,
-    html, quiz, points, slides, embed: embedUrl($('#embed').value), embedRaw: $('#embed').value.trim(), topic: $('#topic').value, comps: compRead(), requires: reqRead(), pass: $('#pass').value, monitor: $('#lmon').checked, readMinutes: $('#mins').value, shuffle: $('#mix').checked,
+    html, quiz, points: { mc: $('#lpmc').value, tf: $('#ltf4').value, sa: $('#lpsa').value }, tfPts: [1, 2, 3, 4].map(k => $('#ltf' + k).value), pick: { mc: $('#lkmc').value, tf: $('#lktf').value, sa: $('#lksa').value }, maxTries: $('#maxt').value, slides, embed: embedUrl($('#embed').value), embedRaw: $('#embed').value.trim(), topic: $('#topic').value, comps: compRead(), requires: reqRead(), pass: $('#pass').value, monitor: $('#lmon').checked, readMinutes: $('#mins').value, shuffle: $('#mix').checked,
     videos: $('#videos').value.split(/\s+/).filter(Boolean),
     images: Object.fromEntries(Object.entries(images).filter(([k]) => ($('#text').value + html + JSON.stringify(quiz) + JSON.stringify(slides)).includes(`[[img:${k}]]`))) });
   const info = () => {
@@ -596,9 +604,16 @@ function editLesson(x = { published: true, classes: [], images: {}, videos: [], 
   $('#qtoggle').onclick = () => { const b = $('#qedit'); b.classList.toggle('hide'); if (!b.classList.contains('hide')) qopen(); };
   qsum();
   info();
+  const lfill = r => { const m = Number($('#ltf4').value) || 1; r.forEach((v, k) => $('#ltf' + (k + 1)).value = +(m * v).toFixed(4)); };
+  $('#ltfEven').onclick = () => lfill([.25, .5, .75, 1]); $('#ltf25').onclick = () => lfill([.1, .25, .5, 1]);
   $('#whole').onchange = guard(async e => {
     const f = e.target.files[0]; if (!f) return;
-    ({ html, quiz, points, errors } = await readLessonFile(f, images)); qsum(); if (!$('#qedit').classList.contains('hide')) qopen();
+    ({ html, quiz, points, errors } = await readLessonFile(f, images));
+    if (points) { // điểm đọc từ tệp Word điền sẵn vào các ô
+      if (points.mc > 0) $('#lpmc').value = points.mc; if (points.sa > 0) $('#lpsa').value = points.sa;
+      if (points.tf > 0) [.25, .5, .75, 1].forEach((v, k) => $('#ltf' + (k + 1)).value = +(points.tf * v).toFixed(4));
+    }
+    qsum(); if (!$('#qedit').classList.contains('hide')) qopen();
     if (!$('#title').value) $('#title').value = f.name.replace(/\.docx$/i, '');
     e.target.value = ''; info(); $('#prev').click();
   });

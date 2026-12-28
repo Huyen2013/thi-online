@@ -153,12 +153,14 @@ function showLesson(d) {
   document.body.classList.remove('home');
   $('#title').textContent = lesson.topic === 'ai' ? 'Học AI' : 'Ôn tập';
   app.innerHTML = '<button class="alt" id="back">← Về trang chủ</button>' + lessonView(lesson) +
-    (lesson.count ? `<div class="card readbar"><h3>Luyện tập (${lesson.count} câu, làm không giới hạn số lần)</h3><p class="muted" id="wait"></p><button id="go">Làm bài luyện tập</button></div><div id="quizbox"></div>` : '');
+    (lesson.count ? `<div class="card readbar"><h3>Luyện tập (${lesson.ask ?? lesson.count} câu, ${lesson.maxTries > 0 ? `làm tối đa ${lesson.maxTries} lần` : 'làm không giới hạn số lần'})</h3><p class="muted" id="tries"></p><p class="muted" id="wait"></p><button id="go">Làm bài luyện tập</button></div><div id="quizbox"></div>` : '');
   initDeck(app); mathify(app); scrollTo(0, 0);
   $('#back').onclick = leaveLesson;
   const paint = () => {
     if (!lesson.count) return;
-    $('#go').disabled = left > 0;
+    const out = lesson.maxTries > 0 && (d.used || 0) >= lesson.maxTries;
+    $('#go').disabled = left > 0 || out;
+    $('#tries').textContent = lesson.maxTries > 0 ? (out ? `🔒 Em đã làm hết ${lesson.maxTries} lần luyện tập.` : `Em đã làm ${d.used || 0}/${lesson.maxTries} lần.`) : '';
     $('.readbar').classList.toggle('waiting', left > 0);
     $('#wait').textContent = left > 0 ? `⏳ Em ${lesson.slides?.length ? 'học bài giảng' : 'đọc lý thuyết'} thêm ${Math.floor(left / 60)} phút ${left % 60} giây nữa để mở phần luyện tập.` : '✅ Em đã có thể làm bài.';
   };
@@ -199,9 +201,11 @@ async function doPractice(d, box = app) {
       if (miss && !confirm(`Còn ${miss} câu chưa làm xong. Vẫn nộp bài?`)) return;
       try {
         const r = await api('answer', { sheet: p.sheet, answers: ans }); progDirty = true;
-        box.innerHTML = `<div class="card"><h2>Kết quả luyện tập</h2><div class="score">${r.score}</div><button id="redo">Làm lại</button>${again}</div>` + answerView(r);
+        const max = d.lesson.maxTries || 0; if (max) d.used = Math.max(r.used || 0, d.used || 0);
+        const left = max ? max - d.used : Infinity;
+        box.innerHTML = `<div class="card"><h2>Kết quả luyện tập</h2><div class="score">${r.score}</div><p class="muted">Điểm tính trên thang 10 theo ${p.questions.length} câu.${max ? ` Em đã làm ${d.used}/${max} lần.` : ''}</p>${left > 0 ? '<button id="redo">Làm lại</button>' : '<p class="muted">🔒 Em đã làm hết số lần luyện tập.</p>'}${again}</div>` + answerView(r);
         mathify(box); top(); bind();
-        $('#redo').onclick = () => doPractice(d, box);
+        if (left > 0) $('#redo').onclick = () => doPractice(d, box);
       } catch (e) { $('#err').textContent = e.message; }
     };
   } catch (e) { alert(e.message); }

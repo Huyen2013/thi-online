@@ -821,3 +821,35 @@ console.log('KIỂM TRA SỬA ĐÁP ÁN VÀ CHẤM LẠI ĐẠT');
   assert.equal((await call('lesson', { id: B.id, ...{ name: 'Hồ Văn Phúc', cls: 'PR1' } })).code, 200, 'bài điều kiện không còn đăng thì không chặn');
 }
 console.log('KIỂM TRA ĐIỀU KIỆN MỞ BÀI VÀ GIÁM SÁT ĐẠT');
+// Số lần làm và cách tính điểm phần luyện tập (giống đề thi)
+{
+  await call('saveClass', { token, cls: 'PR2', students: [{ code: 'P2', name: 'Lê Thị Tâm' }] });
+  await call('saveClassSubjects', { token, cls: 'PR2', subjects: ['Tin'] });
+  const quiz = [...[0, 1, 2, 3].map(k => ({ type: 'mc', q: 'M' + k, opts: ['ok', 'no'], ans: 0 })), { type: 'tf', q: 'T', items: ['a', 'b', 'c', 'd'].map(t => ({ t, v: true })) }];
+  const L = await call('saveLesson', { token, lesson: { title: 'Luyện số lần', subject: 'Tin', html: '<p>x</p>', quiz, readMinutes: 0, published: true, maxTries: 2,
+    points: { mc: 1, tf: 4, sa: .25 }, tfPts: [1, 2, 3, 4], pick: { mc: 2, tf: '', sa: '' } } });
+  assert.equal(L.code, 200, JSON.stringify(L));
+  const me = { name: 'Lê Thị Tâm', cls: 'PR2' };
+  const o = await call('lesson', { id: L.id, ...me }); assert.equal(o.code, 200, JSON.stringify(o));
+  assert.equal(o.lesson.maxTries, 2); assert.equal(o.lesson.ask, 3, 'mỗi lần làm 2 câu Phần I và 1 câu Phần II'); assert.equal(o.lesson.count, 5); assert.equal(o.used, 0);
+  assert.equal(o.lesson.tfPts, undefined); assert.equal(o.lesson.pick, undefined);
+  const sheet = async () => { const pr = await call('practice', { ticket: o.ticket }); assert.equal(pr.code, 200, JSON.stringify(pr)); assert.equal(pr.questions.length, 3); return pr; };
+  const fill = (pr, tf) => pr.questions.map(q => q.type === 'mc' ? q.opts.indexOf('ok') : [true, true, true, tf]);
+  const [s1, s2, s3] = [await sheet(), await sheet(), await sheet()];
+  const r1 = await call('answer', { sheet: s1.sheet, answers: fill(s1, true) }); assert.equal(r1.score, 10); assert.equal(r1.used, 1);
+  const r2 = await call('answer', { sheet: s2.sheet, answers: fill(s2, false) }); assert.equal(r2.score, 8.33, 'tổng 2×1 + 3 = 5 trên 6 điểm, quy về thang 10'); assert.equal(r2.used, 2);
+  assert.equal((await call('answer', { sheet: s3.sheet, answers: fill(s3, true) })).code, 403, 'phiếu mở trước cũng không vượt quá số lần');
+  assert.equal((await call('practice', { ticket: o.ticket })).code, 403, 'hết lần thì không mở được phiếu mới');
+  assert.equal((await call('lesson', { id: L.id, ...me })).used, 2);
+  // nộp lại cùng một phiếu không tính thêm lần
+  assert.equal((await call('answer', { sheet: s2.sheet, answers: fill(s2, false) })).used, 2);
+  // sửa mức điểm Phần II: các lần đã làm được chấm lại
+  const cur = (await call('getLesson', { token, id: L.id })).lesson;
+  const sv = await call('saveLesson', { token, lesson: { ...cur, tfPts: [0, 0, 0, 2], points: { ...cur.points, tf: 2 } } });
+  assert.equal(sv.code, 200, JSON.stringify(sv)); assert.equal(sv.regraded.total, 2); assert.ok(sv.regraded.changed >= 1);
+  // tăng số lần: học sinh làm tiếp được; bỏ giới hạn thì không đọc thêm lệnh nào
+  await call('saveLesson', { token, lesson: { ...cur, maxTries: 0 } });
+  assert.equal((await call('practice', { ticket: (await call('lesson', { id: L.id, ...me })).ticket })).code, 200);
+  assert.equal((await call('lesson', { id: L.id, ...me })).used, 0, 'không giới hạn thì không đếm');
+}
+console.log('KIỂM TRA SỐ LẦN LÀM VÀ CÁCH TÍNH ĐIỂM PHẦN LUYỆN TẬP ĐẠT');
