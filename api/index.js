@@ -337,7 +337,7 @@ async function doneMap(sKey, ids) {
   return Object.fromEntries(ids.map((id, i) => {
     const l = all[id]; if (!l || !l.published) return [id, true];
     if (!r[i]) return [id, false];
-    if (!l.count) return [id, true];
+    if (!l.count) return [id, (JSON.parse(r[i]).sec || 0) >= (l.readMinutes || 0) * 60 - 2]; // bài chỉ có lý thuyết: phải đọc đủ số phút giáo viên đặt (0 phút = chỉ cần mở)
     const tries = JSON.parse(r[i]); return [id, tries.length > 0 && Math.max(...tries.map(t => t.score)) >= (l.pass || 0)];
   }));
 }

@@ -868,3 +868,21 @@ console.log('KIỂM TRA SỐ LẦN LÀM VÀ CÁCH TÍNH ĐIỂM PHẦN LUYỆN T
   const r2 = await once(); assert.equal(r2.hidden, false); assert.ok(r2.review, 'lần cuối thì hiện đáp án');
 }
 console.log('KIỂM TRA XEM ĐÁP ÁN PHẦN LUYỆN TẬP ĐẠT');
+// Bài chỉ có lý thuyết: mở rồi thoát ngay chưa tính là đã học
+{
+  await call('saveClass', { token, cls: 'PR3', students: [{ code: 'P3', name: 'Võ Minh Khoa' }] });
+  await call('saveClassSubjects', { token, cls: 'PR3', subjects: ['Tin'] });
+  const T = await call('saveLesson', { token, lesson: { title: 'Lý thuyết 5 phút', subject: 'Tin', html: '<p>t</p>', readMinutes: 5, published: true } });
+  const T0 = await call('saveLesson', { token, lesson: { title: 'Lý thuyết tự do', subject: 'Tin', html: '<p>t</p>', readMinutes: 0, published: true } });
+  const N = await call('saveLesson', { token, lesson: { title: 'Bài sau', subject: 'Tin', html: '<p>n</p>', requires: [T.id], published: true } });
+  const N0 = await call('saveLesson', { token, lesson: { title: 'Bài sau tự do', subject: 'Tin', html: '<p>n</p>', requires: [T0.id], published: true } });
+  const me = { name: 'Võ Minh Khoa', cls: 'PR3' };
+  assert.equal((await call('lesson', { id: N.id, ...me })).code, 403);
+  assert.equal((await call('lesson', { id: T.id, ...me })).code, 200);
+  assert.equal((await call('lesson', { id: N.id, ...me })).code, 403, 'mở bài rồi thoát ngay vẫn chưa đủ số phút');
+  assert.ok(!(await call('progress', me)).done.includes(T.id));
+  assert.equal((await call('lesson', { id: N0.id, ...me })).code, 403);
+  await call('lesson', { id: T0.id, ...me });
+  assert.equal((await call('lesson', { id: N0.id, ...me })).code, 200, 'bài không đặt số phút thì chỉ cần mở');
+}
+console.log('KIỂM TRA ĐỌC ĐỦ LÝ THUYẾT MỚI TÍNH HOÀN THÀNH ĐẠT');
