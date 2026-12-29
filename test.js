@@ -903,3 +903,36 @@ console.log('KIỂM TRA ĐỌC ĐỦ LÝ THUYẾT MỚI TÍNH HOÀN THÀNH ĐẠ
   mock.close();
 }
 console.log('KIỂM TRA CHẤM TIẾP TỪ KẾT QUẢ ĐÃ CÓ ĐẠT');
+// Mật khẩu tài khoản học sinh
+{
+  await call('saveClass', { token, cls: 'PR4', students: [{ code: 'S1', name: 'Đỗ Hà My' }, { code: 'S2', name: 'Bùi Nam' }] });
+  await call('saveClassSubjects', { token, cls: 'PR4', subjects: ['Tin'] });
+  const L = await call('saveLesson', { token, lesson: { title: 'Bài mật khẩu', subject: 'Tin', html: '<p>x</p>', readMinutes: 0, published: true } });
+  const me = { name: 'Đỗ Hà My', cls: 'PR4' };
+  const s0 = await call('signin', me); assert.ok(s0.tok, 'đăng nhập nhận thẻ');
+  assert.equal((await call('lesson', { id: L.id, ...me })).code, 200, 'chưa có mật khẩu thì vào tự do');
+  const set = await call('setPw', { ...me, tok: s0.tok, neu: 'abcd1' }); assert.equal(set.code, 200, JSON.stringify(set));
+  assert.equal((await call('setPw', { ...me, tok: s0.tok, neu: '12' })).code, 400, 'mật khẩu quá ngắn');
+  const need1 = await call('signin', me); assert.equal(need1.code, 401); assert.equal(need1.error, 'NEED_PW');
+  assert.equal((await call('signin', { ...me, password: 'sai' })).error, 'Mật khẩu chưa đúng.');
+  assert.equal((await call('lesson', { id: L.id, ...me })).error, 'NEED_LOGIN', 'không có thẻ thì không vào được');
+  assert.equal((await call('lesson', { id: L.id, ...me, tok: 'x.y' })).code, 401);
+  const s1 = await call('signin', { ...me, password: 'abcd1' }); assert.ok(s1.tok);
+  assert.equal((await call('lesson', { id: L.id, ...me, tok: s1.tok })).code, 200);
+  assert.equal((await call('setPw', { ...me, tok: s1.tok, old: 'sai', neu: 'moi123' })).code, 401, 'đổi mật khẩu phải nhập đúng mật khẩu cũ');
+  assert.equal((await call('setPw', { ...me, tok: s1.tok, old: 'abcd1', neu: 'moi123' })).code, 200);
+  assert.ok(!(await call('signin', { ...me, password: 'abcd1' })).tok); assert.ok((await call('signin', { ...me, password: 'moi123' })).tok);
+  // học sinh khác không bị ảnh hưởng
+  assert.ok((await call('signin', { name: 'Bùi Nam', cls: 'PR4' })).tok);
+  // giáo viên đặt, đổi, xoá
+  assert.equal((await call('pwInfo', { token })).has.PR4.join(), 'S1');
+  assert.equal((await call('setStudentPw', { token, cls: 'PR4', code: 'S2', password: 'nam12345' })).code, 200);
+  assert.equal((await call('signin', { name: 'Bùi Nam', cls: 'PR4' })).error, 'NEED_PW');
+  assert.equal((await call('setStudentPw', { token, cls: 'PR4', code: 'S1', password: '' })).code, 200);
+  assert.ok((await call('signin', me)).tok, 'xoá mật khẩu thì vào lại tự do');
+  const bulk = await call('setClassPw', { token, cls: 'PR4', mode: 'code', from: 0 }); assert.equal(bulk.next, null);
+  assert.ok((await call('signin', { ...me, password: 'S1' })).tok); assert.equal((await call('signin', me)).error, 'NEED_PW');
+  assert.equal((await call('setClassPw', { token, cls: 'PR4', mode: 'clear', from: 0 })).code, 200);
+  assert.ok((await call('signin', me)).tok);
+}
+console.log('KIỂM TRA MẬT KHẨU HỌC SINH ĐẠT');
