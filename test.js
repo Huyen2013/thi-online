@@ -886,3 +886,20 @@ console.log('KIỂM TRA XEM ĐÁP ÁN PHẦN LUYỆN TẬP ĐẠT');
   assert.equal((await call('lesson', { id: N0.id, ...me })).code, 200, 'bài không đặt số phút thì chỉ cần mở');
 }
 console.log('KIỂM TRA ĐỌC ĐỦ LÝ THUYẾT MỚI TÍNH HOÀN THÀNH ĐẠT');
+// Chấm tiếp từ kết quả đã có: test đã chấm xong ở lượt trước không bị chạy lại
+{
+  const { startMock } = await import('./tools/mockjudge.js');
+  const { gradeProblem } = await import('./lib/judge.js');
+  const mock = await startMock(); const cfg = { url: mock.url, key: '' };
+  const prob = { tests: [{ in: '21\n', out: '42\n' }, { in: '5\n', out: '10\n' }, { in: '7\n', out: '14\n' }], timeLimit: 2 };
+  const code = 'n=int(input())\nprint(n*2)';
+  const full = await gradeProblem(cfg, prob, 'python', code);
+  assert.equal(full.passed, 3);
+  const resumed = await gradeProblem(cfg, prob, 'python', code, [{ v: 'WA', t: '0.1', m: 1 }, null, null]);
+  assert.equal(resumed.passed, 2, 'test 1 giữ kết quả cũ (WA), các test còn lại chấm mới');
+  assert.equal(resumed.tests[0].v, 'WA'); assert.equal(resumed.total, 3);
+  const all = await gradeProblem({ url: 'http://127.0.0.1:1', key: '' }, prob, 'python', code, [{ v: 'AC' }, { v: 'AC' }, { v: 'WA' }]);
+  assert.equal(all.passed, 2, 'đủ kết quả cũ thì không cần gọi máy chấm');
+  mock.close();
+}
+console.log('KIỂM TRA CHẤM TIẾP TỪ KẾT QUẢ ĐÃ CÓ ĐẠT');

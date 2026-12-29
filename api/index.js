@@ -756,17 +756,20 @@ async function regradeCode(exam, att, res, rev, budget = 45000) {
   const t0 = Date.now(), answers = res.answers || cleanCode(exam, []);
   const keep = !rev || res.prerev === rev, pre = { ...(keep ? res.pre || {} : {}) };
   const todo = exam.problems.map((_, i) => i).filter(i => !pre[i]);
-  const rs = await Promise.all(todo.map(i => withTimeout(judged(async cfg => gradeProblem(cfg, { ...exam.problems[i], tests: await testsFor(exam, exam.problems[i]) }, answers[i]?.lang, answers[i]?.code)), Math.max(5000, budget - (Date.now() - t0)))
+  // Test đã chấm xong ở lượt trước (cùng bài làm, cùng bộ test) được giữ lại: lượt sau chỉ chấm phần còn thiếu, bài nhiều test vẫn chấm xong dần
+  const sigOf = i => pver(exam.problems[i]) + ':' + (answers[i]?.lang || '') + ':' + [...String(answers[i]?.code || '')].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 7);
+  const part = { ...(keep ? res.part || {} : {}) };
+  const rs = await Promise.all(todo.map(i => withTimeout(judged(async cfg => gradeProblem(cfg, { ...exam.problems[i], tests: await testsFor(exam, exam.problems[i]) }, answers[i]?.lang, answers[i]?.code, part[i]?.sig === sigOf(i) ? part[i].d : undefined)), Math.max(5000, budget - (Date.now() - t0)))
     .then(g => ({ i, g }), e => ({ i, e }))));
   let err;
-  for (const r of rs) if (r.g) pre[r.i] = r.g; else err ||= r.e;
+  for (const r of rs) if (r.g) { pre[r.i] = r.g; delete part[r.i]; } else { err ||= r.e; if (r.e?.partial?.some(Boolean)) part[r.i] = { sig: sigOf(r.i), d: r.e.partial }; }
   if (err) { // còn bài chưa chấm được: lưu phần đã chấm xong, ghi lý do và để hệ thống chấm tiếp
-    const bad = { ...res, pre, ...(rev && { prerev: rev }), gradeErr: String(err.message || err).slice(0, 160), tries: (res.tries || 0) + 1 };
+    const bad = { ...res, pre, part, ...(rev && { prerev: rev }), gradeErr: String(err.message || err).slice(0, 160), tries: (res.tries || 0) + 1 };
     await setH('res:' + exam.id, att.id, bad); return { ...bad, failed: true, progress: todo.length - rs.filter(r => !r.g).length };
   }
   const g = await gradeCode(exam, answers, pre);
   const out = { ...res, ...g, pending: false, ...(rev && { rev }) };
-  delete out.pending; delete out.gradeErr; delete out.tries; delete out.prerev;
+  delete out.pending; delete out.gradeErr; delete out.tries; delete out.prerev; delete out.part;
   await setH('res:' + exam.id, att.id, out);
   return out;
 }
