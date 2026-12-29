@@ -858,7 +858,7 @@ console.log('KIỂM TRA SỐ LẦN LÀM VÀ CÁCH TÍNH ĐIỂM PHẦN LUYỆN T
   const me = { name: 'Lê Thị Tâm', cls: 'PR2' };
   const once = async () => { const o = await call('lesson', { id: cur.id, ...me }); const pr = await call('practice', { ticket: o.ticket }); return call('answer', { sheet: pr.sheet, answers: pr.questions.map(q => q.type === 'mc' ? 0 : [true, true, true, true]) }); };
   await call('saveLesson', { token, lesson: { ...cur, maxTries: 0, showAnswers: 'never' } });
-  const a = await once(); assert.equal(a.code, 200); assert.equal(a.hidden, true); assert.equal(a.review, undefined); assert.equal(typeof a.score, 'number');
+  const a = await once(); assert.equal(a.code, 200); assert.equal(a.hidden, true); assert.deepEqual(a.review, []); assert.equal(typeof a.score, 'number');
   await call('saveLesson', { token, lesson: { ...cur, maxTries: 0, showAnswers: 'now' } });
   assert.ok((await once()).review, 'mặc định cho xem ngay');
   await call('saveLesson', { token, lesson: { ...cur, maxTries: 30, showAnswers: 'now' } });

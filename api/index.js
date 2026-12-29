@@ -458,7 +458,8 @@ const student = {
     }
     // Cho xem đáp án: ngay (mặc định), không cho xem, hoặc chỉ khi em đã dùng hết số lần làm
     const show = l.showAnswers === 'never' ? false : l.showAnswers === 'last' ? l.maxTries > 0 && used >= l.maxTries : true;
-    return { score, used, hidden: !show, ...(show ? { review: review(quiz, t.layout, Array.isArray(answers) ? answers : []), images: l.images } : {}) };
+    // Khi ẩn đáp án vẫn gửi review rỗng để bản trang cũ (chưa tải lại) không bị lỗi
+    return { score, used, hidden: !show, review: show ? review(quiz, t.layout, Array.isArray(answers) ? answers : []) : [], ...(show ? { images: l.images } : {}) };
   },
 
   // Đã nộp bài thì chỉ trả điểm và đáp án, không tạo bài mới

@@ -86,7 +86,7 @@ function readAnswer(el, questions, answers) {
   return true;
 }
 function answerView(result) {
-  return result.review.map((q, j) => {
+  return (result.review || []).map((q, j) => {
     let body = '';
     if (q.type === 'mc') body = q.opts.map((o, i) => `<div class="opt ${i === q.correct ? 'ok' : i === q.chosen ? 'bad' : ''}"><b>${'ABCD'[i]}.</b> <span>${rich(o, result.images)}</span>${i === q.chosen ? ' <i>(em chọn)</i>' : ''}</div>`).join('');
     else if (q.type === 'tf') body = q.items.map((t, i) => {
