@@ -244,6 +244,42 @@ function codeBoard(exam, atts, ress, pss) {
 const spwSet = () => cached('spw', async () => new Set(await redis('HKEYS', 'spw')), 60000);
 const stok = sKey => { const exp = String(Date.now() + 7 * 86400000); return exp + '.' + sign('s|' + sKey + '|' + exp); };
 const okTok = (tok, sKey) => { const [exp, sig] = String(tok || '').split('.'); return Number(exp) > Date.now() && !!sig && same(sig, sign('s|' + sKey + '|' + exp)); };
+// Bí danh đăng nhập: 'sal' (bí danh → sKey), 'sali' (sKey → bí danh). 'lockname' = chỉ cho vào bằng bí danh và mật khẩu khi tài khoản đã có mật khẩu (mặc định tắt: vào bằng họ tên như cũ).
+const lockName = () => cached('lockname', async () => !!(await getH('settings', 'lockname')), 60000);
+const aliasOf = v => String(v || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+const ALIAS_MSG = 'Bí danh dài 3 đến 30 ký tự, chỉ gồm chữ không dấu, số, dấu chấm, gạch dưới hoặc gạch ngang.';
+async function setAlias(sKey, alias) { // alias đã chuẩn hoá; '' = bỏ bí danh
+  const cur = await getH('sali', sKey);
+  if (cur === alias) return;
+  if (alias) {
+    need(/^[a-z0-9._-]{3,30}$/.test(alias), ALIAS_MSG);
+    if (!Number(await redis('HSETNX', 'sal', alias, JSON.stringify(sKey)))) need(await getH('sal', alias) === sKey, 'Bí danh này đã có người dùng, em chọn bí danh khác.');
+    await setH('sali', sKey, alias);
+  } else await redis('HDEL', 'sali', sKey);
+  if (cur) await redis('HDEL', 'sal', cur);
+  cache.delete('sali');
+}
+// Đổi mật khẩu và/hoặc bí danh của một tài khoản (đã có mật khẩu thì phải nhập đúng mật khẩu hiện tại)
+async function changeAccount(who, { old, neu, alias }, ctx) {
+  const has = (await spwSet()).has(who.sKey), a = alias === undefined ? undefined : aliasOf(alias);
+  if (has) { await pwLock(ctx); if (!checkPw(old, await getH('spw', who.sKey))) { await pwFail(ctx); throw new Fail('Mật khẩu hiện tại chưa đúng.', 401); } }
+  if (neu) pwLen(neu); else need(has || !a, 'Em cần đặt mật khẩu cùng với bí danh.');
+  if (a) need(/^[a-z0-9._-]{3,30}$/.test(a), ALIAS_MSG);
+  if (a !== undefined) await setAlias(who.sKey, a);
+  if (neu) { await setH('spw', who.sKey, hashPw(neu)); cache.delete('spw'); }
+  return { tok: stok(who.sKey), alias: a ?? await getH('sali', who.sKey) ?? '' };
+}
+async function doSignin({ name, cls, code, password: pw }, ctx, verified) {
+  const known = Object.keys(await classesNow());
+  // Đã có danh sách lớp thì phải đúng lớp, đúng họ tên
+  const who = await identify({ classes: [], mode: known.length ? 'exam' : 'practice' }, { name, cls, code, tok: SIGNIN });
+  if (!verified && await lockName() && (await spwSet()).has(who.sKey)) { // chỉ khi giáo viên bật khoá
+    need(pw, 'NEED_PW', 401); await pwLock(ctx);
+    if (!checkPw(pw, await getH('spw', who.sKey))) { await pwFail(ctx); throw new Fail('Mật khẩu chưa đúng.', 401); }
+  }
+  // Trả luôn dữ liệu trang chủ để em không phải chờ thêm một lượt gọi nữa
+  return { name: who.name, cls: who.cls, code: who.code, tok: stok(who.sKey), home: await student.home({ cls: who.cls }) };
+}
 const SIGNIN = Symbol('signin'), pwLen = v => need(String(v || '').length >= 4 && String(v).length <= 40, 'Mật khẩu cần từ 4 đến 40 ký tự.');
 async function pwFail(ctx) { const k = 'sfail:' + ctx.ip; await redis('INCR', k); await redis('EXPIRE', k, 600); }
 const pwLock = async ctx => need(Number(await redis('GET', 'sfail:' + ctx.ip) || 0) < 40, 'Nhập sai quá nhiều lần. Thử lại sau 10 phút.', 429);
@@ -267,7 +303,7 @@ async function identify(exam, { name, cls, code, tok }) {
   need(subs.size, 'Lớp ' + className + ' chưa được giáo viên gán môn học. Em báo giáo viên.');
   need(subjectOk(subs, exam.subject), 'Lớp ' + className + ' không học môn ' + exam.subject + '.');
   const sKey = norm(className) + '|' + found[0].code;
-  if (tok !== SIGNIN && (await spwSet()).has(sKey)) need(okTok(tok, sKey), 'NEED_LOGIN', 401);
+  if (tok !== SIGNIN && await lockName() && (await spwSet()).has(sKey)) need(okTok(tok, sKey), 'NEED_LOGIN', 401);
   return { name: found[0].name, cls: className, code: found[0].code, sKey };
 }
 
@@ -361,28 +397,26 @@ const lvGap = new Map();
 const reqIds = async (v, self) => { const all = await allH('lessons'); return reqOf(v, self).filter(i => all[i]); };
 
 const student = {
-  async signin({ name, cls, code, password: pw }, ctx) {
-    const known = Object.keys(await classesNow());
-    // Đã có danh sách lớp thì phải đúng lớp, đúng họ tên
-    const who = await identify({ classes: [], mode: known.length ? 'exam' : 'practice' }, { name, cls, code, tok: SIGNIN });
-    if ((await spwSet()).has(who.sKey)) { // tài khoản có mật khẩu
-      need(pw, 'NEED_PW', 401); await pwLock(ctx);
-      if (!checkPw(pw, await getH('spw', who.sKey))) { await pwFail(ctx); throw new Fail('Mật khẩu chưa đúng.', 401); }
-    }
-    // Trả luôn dữ liệu trang chủ để em không phải chờ thêm một lượt gọi nữa
-    return { name: who.name, cls: who.cls, code: who.code, tok: stok(who.sKey), home: await student.home({ cls: who.cls }) };
+  signin: (b, ctx) => doSignin(b, ctx, false),
+  // Đăng nhập bằng bí danh và mật khẩu (không cần gõ họ tên, lớp)
+  async signinAlias({ alias, password: pw }, ctx) {
+    const a = aliasOf(alias); need(a && pw, 'Em nhập bí danh và mật khẩu.'); await pwLock(ctx);
+    const sKey = await getH('sal', a), hash = sKey && await getH('spw', sKey);
+    if (!hash || !checkPw(pw, hash)) { await pwFail(ctx); throw new Fail('Bí danh hoặc mật khẩu chưa đúng.', 401); }
+    const [cn, ...rest] = String(sKey).split('|'), c = Object.keys(await classesNow()).find(x => norm(x) === cn), st = c && (await classesNow())[c].find(x => x.code === rest.join('|'));
+    need(st, 'Tài khoản này không còn trong danh sách lớp. Em báo giáo viên.', 404);
+    return doSignin({ name: st.name, cls: c, code: st.code }, ctx, true);
   },
   ping() { return {}; },
   // Học sinh tự đặt hoặc đổi mật khẩu của mình (đã có mật khẩu thì phải nhập mật khẩu hiện tại)
-  async setPw({ name, cls, code, tok, old, neu }, ctx) {
-    const who = await identify({ classes: [] }, { name, cls, code, tok });
-    pwLen(neu);
-    if ((await spwSet()).has(who.sKey)) {
-      await pwLock(ctx);
-      if (!checkPw(old, await getH('spw', who.sKey))) { await pwFail(ctx); throw new Fail('Mật khẩu hiện tại chưa đúng.', 401); }
-    }
-    await setH('spw', who.sKey, hashPw(neu)); cache.delete('spw');
-    return { tok: stok(who.sKey) };
+  async setPw({ name, cls, code, tok, old, neu, alias }, ctx) {
+    return changeAccount(await identify({ classes: [] }, { name, cls, code, tok }), { old, neu, alias }, ctx);
+  },
+  // Ngay ở màn hình đăng nhập: đặt hoặc đổi mật khẩu, bí danh (đã có mật khẩu thì phải nhập mật khẩu hiện tại)
+  async setPwLogin({ name, cls, code, old, neu, alias }, ctx) {
+    const known = Object.keys(await classesNow());
+    const who = await identify({ classes: [], mode: known.length ? 'exam' : 'practice' }, { name, cls, code, tok: SIGNIN });
+    const r = await changeAccount(who, { old, neu, alias }, ctx); return { alias: r.alias };
   },
 
   // Học sinh trong phòng chờ hỏi định kỳ xem đã được làm bài chưa
@@ -1049,21 +1083,35 @@ const admin = {
   async pwInfo(_, ctx) {
     const set = await spwSet(), out = {};
     for (const [c, l] of Object.entries(await classesNow())) if (ctx.who.admin || ctx.who.classes.includes(c)) out[c] = l.filter(s => set.has(norm(c) + '|' + s.code)).map(s => s.code);
-    return { has: out };
+    const al = await cached('sali', () => allH('sali'), 60000), alias = {};
+    for (const c of Object.keys(out)) for (const s of (await classesNow())[c]) { const a = al[norm(c) + '|' + s.code]; if (a) (alias[c] ||= {})[s.code] = a; }
+    return { has: out, alias, lock: await lockName() };
   },
-  async setStudentPw({ cls, code, password: pw }) {
+  // Bật/tắt: tài khoản đã có mật khẩu thì không vào bằng họ tên được nữa (chỉ quản trị)
+  async saveLockName({ on }) { await setH('settings', 'lockname', on ? 1 : 0); cache.delete('lockname'); return { lock: !!on }; },
+  // Giáo viên đặt mật khẩu và/hoặc bí danh cho một em; remove = xoá cả hai
+  async setStudentPw({ cls, code, password: pw, alias, remove }) {
     const c = Object.keys(await classesNow()).find(x => norm(x) === norm(cls)), s = c && (await classesNow())[c].find(x => norm(x.code) === norm(code));
-    need(s, 'Không tìm thấy học sinh này.');
-    if (pw) { pwLen(pw); await setH('spw', norm(c) + '|' + s.code, hashPw(pw)); } else await redis('HDEL', 'spw', norm(c) + '|' + s.code);
-    cache.delete('spw'); return { has: !!pw };
+    need(s, 'Không tìm thấy học sinh này.'); const sKey = norm(c) + '|' + s.code;
+    if (remove || (pw === '' && alias === undefined)) { await setAlias(sKey, ''); await redis('HDEL', 'spw', sKey); cache.delete('spw'); return { has: false, alias: '' }; }
+    const a = alias === undefined ? undefined : aliasOf(alias), has = (await spwSet()).has(sKey);
+    if (pw) pwLen(pw); need(pw || has || !a, 'Cần đặt mật khẩu cùng với bí danh.');
+    if (a !== undefined) await setAlias(sKey, a);
+    if (pw) { await setH('spw', sKey, hashPw(pw)); cache.delete('spw'); }
+    return { has: !!pw || has, alias: a ?? await getH('sali', sKey) ?? '' };
   },
   // Làm theo từng đợt nhỏ (băm mật khẩu tốn CPU): trình duyệt gọi lặp lại với from tăng dần
   async setClassPw({ cls, mode, from }) {
     const c = Object.keys(await classesNow()).find(x => norm(x) === norm(cls)), list = c && (await classesNow())[c];
     need(list, 'Không tìm thấy lớp này.'); const a = Math.max(0, Number(from) || 0), part = list.slice(a, a + 12);
-    if (mode === 'clear') { if (part.length) await redis('HDEL', 'spw', ...part.map(s => norm(c) + '|' + s.code)); }
-    else if (part.length) await pipe(part.map(s => ['HSET', 'spw', norm(c) + '|' + s.code, JSON.stringify(hashPw(String(s.code)))]));
-    cache.delete('spw'); return { next: a + part.length < list.length ? a + part.length : null, total: list.length };
+    const keys = part.map(s => norm(c) + '|' + s.code), al = await allH('sali');
+    if (mode === 'clear') { if (part.length) { await redis('HDEL', 'spw', ...keys); for (const k of keys) if (al[k]) await setAlias(k, ''); } }
+    else if (part.length) {
+      await pipe(part.map((s, i) => ['HSET', 'spw', keys[i], JSON.stringify(hashPw(String(s.code)))]));
+      // Em chưa có bí danh thì tạo tự động: tên + lớp + mã, ví dụ na.10a.h1 (trùng thì bỏ qua, giáo viên đặt tay)
+      for (const [i, s] of part.entries()) if (!al[keys[i]]) { const given = aliasOf(s.name).split(/\s+/).pop().replace(/[^a-z0-9]/g, ''); try { await setAlias(keys[i], `${given}.${aliasOf(c).replace(/[^a-z0-9]/g, '')}.${aliasOf(s.code).replace(/[^a-z0-9]/g, '')}`.slice(0, 30)); } catch {} }
+    }
+    cache.delete('spw'); cache.delete('sali'); return { next: a + part.length < list.length ? a + part.length : null, total: list.length };
   },
   async saveClass({ cls, students }) {
     cls = String(cls || '').trim().slice(0, 20);
