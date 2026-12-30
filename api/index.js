@@ -841,6 +841,16 @@ async function regradeCode(exam, att, res, rev, budget = 45000) {
 
 const clearExam = id => redis('DEL', 'runat:' + id, 'rn:' + id, 'wait:' + id, 'att:' + id, 'res:' + id, 'ps:' + id, 'redo:' + id, 'ans:' + id, 'vio:' + id, 'away:' + id, 'rt:' + id, 'carry:' + id, 'stu:' + id);
 
+// Tên bài làm (không có đuôi, chữ thường) theo đề: tệp vào/ra điền sẵn, hoặc tìm trong đề bài và tên bài (QPALIN.INP → qpalin, "BAI4.*" → bai4)
+function stemOf(p) {
+  const f = fileNames(p), cut = n => String(n || '').replace(/\.[^.]*$/, '');
+  let s = cut(f.fileIn) || cut(f.fileOut);
+  if (!s) {
+    const t = [p.statement, String(p.html || '').replace(/<[^>]*>/g, ' '), p.title].join('\n');
+    s = (/\b([\w-]+)\.(?:INP|IN|INPUT|OUT|OUTPUT|ANS)\b/i.exec(t) || /\b([\w-]+)\.\*/.exec(t) || [])[1] || '';
+  }
+  return s.toLowerCase().slice(0, 40);
+}
 // Tên tệp vào/ra của đề (ví dụ COIN.INP, COIN.OUT): giáo viên điền, hoặc tự nhận từ đề bài
 function fileNames(p) {
   const ok = n => /^[\w.-]{1,40}$/.test(n || '') ? n : '';
@@ -1285,7 +1295,7 @@ const admin = {
     const [att, res] = [await allH('att:' + id), await allH('res:' + id)];
     const redoAll = isCode(exam) ? await allH('redo:' + id) : {};
     // Tên tệp bài làm theo đề: lấy phần tên của tệp vào/ra (bai4.inp → bai4); đề đọc bàn phím thì dùng BaiN
-    const names = isCode(exam) ? exam.problems.map((p, k) => { const f = fileNames(p), s = (f.fileIn || f.fileOut).replace(/\.[^.]*$/, ''); return s || 'Bai' + (k + 1); }) : null;
+    const names = isCode(exam) ? exam.problems.map((p, k) => stemOf(p) || 'bai' + (k + 1)) : null;
     if (isCode(exam)) return { title: exam.title, subject: exam.subject, kind: 'code', names, papers: (attemptIds || []).slice(0, 40).map(String).filter(i => att[i] && res[i]).map(i => {
       const a = att[i], r = res[i];
       return { id: i, name: a.name, cls: a.cls, code: a.code, startedAt: a.startedAt, submittedAt: r.at, score: r.score, raw: r.raw, max: r.max, pending: !!r.pending, edited: r.edited || null,
