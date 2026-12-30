@@ -337,3 +337,5 @@ body:has(.codewrap){padding-bottom:70px}
 
 /* Mục đang bị khoá vì chưa hoàn thành bài học trước */
 button.lk{opacity:.55;cursor:not-allowed}
+
+.tabs{display:flex;gap:8px;flex-wrap:wrap}.tab.on{background:#2563eb;color:#fff}

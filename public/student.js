@@ -94,10 +94,21 @@ async function home() {
       ${me.name ? `<div class="userchip">👋 <b>${esc(me.name)}</b><span>Lớp <b>${esc(me.cls)}</b></span><button class="alt" id="mypw">🔑 Mật khẩu</button><button class="alt" id="out">Đăng xuất</button></div>` : ''}</div>
     <div class="hero"><img src="/logo.svg" alt="Logo"><h1>Thi và ôn tập trực tuyến</h1></div>
     ${me.name ? `<p class="err" id="err"></p>`
-      : `<form class="card who" id="signin"><h3>Đăng nhập một lần để thi và ôn tập</h3><div class="grid">
+      : `<div class="card who" id="chooser"><h3>Em muốn đăng nhập bằng cách nào?</h3><div class="tabs"><button class="tab on" data-t="signin">Họ và tên, lớp</button><button class="tab alt" data-t="asignin">Bí danh và mật khẩu</button><button class="tab alt" data-t="acct">🔑 Đặt / đổi mật khẩu, bí danh</button></div></div>
+      <form class="card who" id="signin"><h3>Đăng nhập một lần để thi và ôn tập</h3><div class="grid">
       <label>Họ và tên<input id="name" autocomplete="off" placeholder="Nguyễn Văn An"></label>
       <label>Lớp<input id="cls" placeholder="12A1"></label></div>
-      <label id="codeBox" class="hide">Mã học sinh (lớp có bạn trùng tên)<input id="code"></label><label id="pwBox" class="hide">Mật khẩu<input id="pw" type="password" autocomplete="current-password"></label><label class="rem"><input type="checkbox" id="rem" checked> Ghi nhớ tên và lớp, lần sau vào luôn (bỏ chọn nếu dùng máy chung)</label><button>Đăng nhập</button><p class="err" id="err"></p></form>`}
+      <label id="codeBox" class="hide">Mã học sinh (lớp có bạn trùng tên)<input id="code"></label><label id="pwBox" class="hide">Mật khẩu<input id="pw" type="password" autocomplete="current-password"></label><label class="rem"><input type="checkbox" id="rem" checked> Ghi nhớ tên và lớp, lần sau vào luôn (bỏ chọn nếu dùng máy chung)</label><button>Đăng nhập</button><p class="err" id="err"></p></form>
+      <form class="card who hide" id="asignin"><h3>Đăng nhập bằng bí danh</h3><p class="muted">Em đã đặt bí danh và mật khẩu thì chỉ cần nhập hai ô này, không phải gõ họ tên và lớp.</p>
+        <label>Bí danh<input id="al" autocomplete="username" autocapitalize="none"></label><label>Mật khẩu<input id="alpw" type="password" autocomplete="current-password"></label>
+        <label class="rem"><input type="checkbox" id="arem"> Ghi nhớ trên máy này (bỏ chọn nếu dùng máy chung)</label><button>Đăng nhập</button><p class="err" id="aerr"></p></form>
+      <form class="card who hide" id="acct"><h3>Đặt hoặc đổi mật khẩu, bí danh</h3><p class="muted">Nhập họ tên và lớp để xác nhận đúng em. Chưa có mật khẩu thì để trống ô "Mật khẩu hiện tại". Bí danh để trống nghĩa là giữ nguyên.</p>
+        <div class="grid"><label>Họ và tên<input id="xn" autocomplete="off"></label><label>Lớp<input id="xc"></label></div>
+        <label id="xcodeBox" class="hide">Mã học sinh (lớp có bạn trùng tên)<input id="xcode"></label>
+        <label>Mật khẩu hiện tại<input id="xo" type="password" autocomplete="current-password"></label>
+        <label>Bí danh mới (3 đến 30 ký tự: chữ không dấu, số, . _ -)<input id="xa" autocomplete="off" autocapitalize="none"></label>
+        <div class="grid"><label>Mật khẩu mới (4 đến 40 ký tự)<input id="xp" type="password" autocomplete="new-password"></label><label>Nhập lại mật khẩu mới<input id="xp2" type="password" autocomplete="new-password"></label></div>
+        <button>Lưu</button><p class="err" id="xerr"></p></form>`}
     ${me.name ? (h.noSubject ? '<p class="card err">Lớp của em chưa được giáo viên gán môn học nên chưa vào học được. Em báo giáo viên.</p>' : nav) : ''}
     <footer class="foot"><div class="fbrand"><img src="/logo.svg" alt=""><div><b>Thi và ôn tập trực tuyến</b><small>Dao có mài mới sắc, người có học mới nên</small></div></div>
       <div class="fcopy">© ${new Date().getFullYear()} · Trang web phục vụ học tập tại lớp</div></footer>`;
@@ -116,6 +127,26 @@ async function home() {
       else err.textContent = x.message;
     }
   };
+  if (!me.name) {
+    // Chọn cách đăng nhập
+    const forms = ['signin', 'asignin', 'acct'];
+    app.querySelectorAll('#chooser .tab').forEach(b => b.onclick = () => { forms.forEach(f => $('#' + f).classList.toggle('hide', f !== b.dataset.t)); app.querySelectorAll('#chooser .tab').forEach(x => { x.classList.toggle('on', x === b); x.classList.toggle('alt', x !== b); }); });
+    const done = async (who, first, rem) => { Object.assign(me, who); window.__tok = me.tok || ''; window.__h0 = Promise.resolve(first); store.set('last', rem ? { name: me.name, cls: me.cls, code: me.code } : null); saveMe(rem); await home(); };
+    $('#asignin').onsubmit = async e => {
+      e.preventDefault(); const err = $('#aerr'); err.textContent = '';
+      try { const { home: first, ...who } = await api('signinAlias', { alias: $('#al').value, password: $('#alpw').value }); await done(who, first, $('#arem').checked); }
+      catch (x) { err.textContent = x.message; }
+    };
+    $('#acct').onsubmit = async e => {
+      e.preventDefault(); const err = $('#xerr'); err.textContent = '';
+      if ($('#xp').value !== $('#xp2').value) { err.textContent = 'Hai lần nhập mật khẩu mới chưa giống nhau.'; return; }
+      try {
+        const r = await api('setPwLogin', { name: $('#xn').value, cls: $('#xc').value, code: $('#xcodeBox').classList.contains('hide') ? '' : $('#xcode').value, old: $('#xo').value, neu: $('#xp').value, alias: $('#xa').value.trim() ? $('#xa').value : undefined });
+        alert('Đã lưu.' + (r.alias ? ' Bí danh của em: ' + r.alias : '') + ' Em đăng nhập lại bằng mật khẩu mới.');
+        ['xo', 'xa', 'xp', 'xp2'].forEach(i => { $('#' + i).value = ''; }); app.querySelector('#chooser .tab[data-t=signin]').click();
+      } catch (x) { if (x.message === 'NEED_CODE') { $('#xcodeBox').classList.remove('hide'); err.textContent = 'Em nhập thêm mã học sinh rồi bấm lại.'; } else err.textContent = x.message; }
+    };
+  }
   // Nhập tên xong bấm Enter: nhảy sang ô Lớp; nhập lớp xong bấm Enter: đăng nhập luôn
   if (!me.name) {
     $('#name').enterKeyHint = 'next'; $('#cls').enterKeyHint = 'go'; $('#code').enterKeyHint = 'go';
@@ -457,7 +488,8 @@ function pwPage() {
   app.innerHTML = `<form class="card" id="pf" style="max-width:460px;margin:20px auto"><h2>🔑 Mật khẩu của em</h2>
     <p class="muted">Đặt mật khẩu để người khác không vào tài khoản của em được. Chưa có mật khẩu thì để trống ô "Mật khẩu hiện tại". Mật khẩu dài 4 đến 40 ký tự.</p>
     <label>Mật khẩu hiện tại<input type="password" id="op" autocomplete="current-password"></label>
-    <label>Mật khẩu mới<input type="password" id="np" autocomplete="new-password"></label>
+    <label>Bí danh để đăng nhập (3 đến 30 ký tự: chữ không dấu, số, . _ -; để trống = giữ nguyên)<input id="na" autocomplete="off" autocapitalize="none"></label>
+    <label>Mật khẩu mới (để trống nếu chỉ đổi bí danh)<input type="password" id="np" autocomplete="new-password"></label>
     <label>Nhập lại mật khẩu mới<input type="password" id="np2" autocomplete="new-password"></label>
     <p class="err" id="err"></p><button>Lưu mật khẩu</button> <button type="button" class="alt" id="cx">Về trang chủ</button></form>`;
   $('#cx').onclick = toHome;
@@ -465,9 +497,9 @@ function pwPage() {
     e.preventDefault(); const err = $('#err'); err.textContent = '';
     if ($('#np').value !== $('#np2').value) { err.textContent = 'Hai lần nhập mật khẩu mới chưa giống nhau.'; return; }
     try {
-      const r = await api('setPw', { name: me.name, cls: me.cls, code: me.code, old: $('#op').value, neu: $('#np').value });
+      const r = await api('setPw', { name: me.name, cls: me.cls, code: me.code, old: $('#op').value, neu: $('#np').value, alias: $('#na').value.trim() ? $('#na').value : undefined });
       me.tok = r.tok; window.__tok = r.tok; saveMe(!!store.get('last'));
-      alert('Đã lưu mật khẩu. Lần đăng nhập sau em nhập mật khẩu này.'); await toHome();
+      alert('Đã lưu.' + (r.alias ? ' Bí danh của em: ' + r.alias : '')); await toHome();
     } catch (x) { err.textContent = x.message; }
   };
 }

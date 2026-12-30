@@ -422,10 +422,11 @@ async function classes() {
   await load();
   app.innerHTML = `<div class="card"><h3>Nhập danh sách từ Excel</h3><p class="muted">Cột: Mã HS, Họ và tên, Lớp. Nếu không có cột Lớp thì tên sheet là tên lớp. Lớp trùng tên sẽ được thay danh sách mới.</p>
     <p><b>Môn học gán cho các lớp vừa nhập</b> <span class="muted">(học sinh chỉ học được các môn này; không chọn thì giữ nguyên môn đã gán)</span></p>${subjPicker('impSubj')}
+    <p id="lockbox" class="hide"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="lock"> Tài khoản đã có mật khẩu thì không vào bằng họ tên được nữa (em phải dùng bí danh và mật khẩu). Tắt = học sinh vẫn vào bằng họ tên, lớp như cũ.</label></p>
     <input type="file" id="xl" accept=".xlsx,.xls,.csv"><button class="alt" id="tpl">Tải file mẫu</button></div>` +
     Object.entries(data.classes).map(([c, l]) => `<details class="card"><summary><b>${esc(c)}</b> — ${l.length} học sinh · ${(data.csubj[c] || []).length ? 'Môn: ' + esc(data.csubj[c].join(', ')) : '<span class="err">⚠ Chưa gán môn, học sinh chưa vào học được</span>'}</summary>
-      <div class="card"><b>Môn học của lớp ${esc(c)}</b>${subjPicker('sj_' + esc(c).replace(/\W/g, '_'), data.csubj[c] || [])}<button data-sub="${esc(c)}">Lưu môn học</button></div><div class="card"><b>🔑 Mật khẩu học sinh lớp ${esc(c)}</b> <span class="muted">(không bắt buộc; học sinh cũng tự đặt được ở trang của em)</span><p><button class="alt" data-pwc="${esc(c)}|code">Đặt mật khẩu = mã học sinh cho cả lớp</button> <button class="alt" data-pwc="${esc(c)}|clear">Xoá mật khẩu cả lớp</button> <span class="muted" data-pwmsg="${esc(c)}"></span></p></div>
-      <table><tr><th>Mã</th><th>Họ và tên</th><th>Mật khẩu</th></tr>${l.map(s => `<tr><td>${esc(s.code)}</td><td>${esc(s.name)}</td><td><span class="muted" data-pws="${esc(c)}|${esc(s.code)}">…</span> <button class="alt" data-pw1="${esc(c)}|${esc(s.code)}">Đặt / đổi</button> <button class="alt" data-pwx="${esc(c)}|${esc(s.code)}">Xoá</button></td></tr>`).join('')}</table>${data.admin ? `<button class="red" data-del="${esc(c)}">Xoá lớp</button>` : ''}</details>`).join('');
+      <div class="card"><b>Môn học của lớp ${esc(c)}</b>${subjPicker('sj_' + esc(c).replace(/\W/g, '_'), data.csubj[c] || [])}<button data-sub="${esc(c)}">Lưu môn học</button></div><div class="card"><b>🔑 Mật khẩu và bí danh học sinh lớp ${esc(c)}</b> <span class="muted">(không bắt buộc; học sinh cũng tự đặt được ngay ở màn hình đăng nhập)</span><p><button class="alt" data-pwc="${esc(c)}|code">Đặt mật khẩu = mã học sinh và tạo bí danh tự động cho cả lớp</button> <button class="alt" data-pwc="${esc(c)}|clear">Xoá mật khẩu, bí danh cả lớp</button> <span class="muted" data-pwmsg="${esc(c)}"></span></p></div>
+      <table><tr><th>Mã</th><th>Họ và tên</th><th>Mật khẩu</th><th>Bí danh</th><th></th></tr>${l.map(s => `<tr><td>${esc(s.code)}</td><td>${esc(s.name)}</td><td data-pws="${esc(c)}|${esc(s.code)}">…</td><td data-pwa="${esc(c)}|${esc(s.code)}"></td><td><button class="alt" data-pw1="${esc(c)}|${esc(s.code)}">Đặt / đổi</button> <button class="alt" data-pwx="${esc(c)}|${esc(s.code)}">Xoá</button></td></tr>`).join('')}</table>${data.admin ? `<button class="red" data-del="${esc(c)}">Xoá lớp</button>` : ''}</details>`).join('');
   $('#tpl').onclick = () => sheet([{ 'Mã HS': 'HS001', 'Họ và tên': 'Nguyễn Văn An', 'Lớp': '12A1' }, { 'Mã HS': 'HS002', 'Họ và tên': 'Trần Thị Bình', 'Lớp': '12A1' }], 'mau-danh-sach.xlsx');
   $('#xl').onchange = guard(async e => {
     await lib('xlsx');
@@ -443,22 +444,28 @@ async function classes() {
     alert(r.subjects.length ? 'Đã lưu. Lớp ' + b.dataset.sub + ' học: ' + r.subjects.join(', ') : 'Lớp ' + b.dataset.sub + ' chưa có môn nào nên học sinh chưa vào học được.'); await classes();
   }));
   // Trạng thái mật khẩu từng học sinh (một lần gọi, máy chủ lấy từ bộ nhớ tạm nên không tốn thêm lệnh Redis)
-  const mark = (c, code, on) => { const e = app.querySelector(`[data-pws="${CSS.escape(c + '|' + code)}"]`); if (e) e.textContent = on ? '✔ đã đặt' : '—'; };
-  call('pwInfo').then(r => { for (const [c, l] of Object.entries(data.classes)) { const has = new Set(r.has[c] || []); l.forEach(s => mark(c, s.code, has.has(s.code))); } }).catch(() => {});
+  const mark = (c, code, on, alias) => { const k = CSS.escape(c + '|' + code), e = app.querySelector(`[data-pws="${k}"]`), a = app.querySelector(`[data-pwa="${k}"]`); if (e) e.textContent = on ? '✔ đã đặt' : '—'; if (a && alias !== undefined) a.textContent = alias; };
+  call('pwInfo').then(r => {
+    for (const [c, l] of Object.entries(data.classes)) { const has = new Set(r.has[c] || []); l.forEach(s => mark(c, s.code, has.has(s.code), r.alias[c]?.[s.code] || '')); }
+    if (data.admin) { $('#lockbox').classList.remove('hide'); $('#lock').checked = r.lock; }
+  }).catch(() => {});
+  $('#lock').onchange = guard(async () => { await call('saveLockName', { on: $('#lock').checked }); });
   app.querySelectorAll('[data-pw1]').forEach(b => b.onclick = guard(async () => {
-    const [c, code] = b.dataset.pw1.split('|'), v = prompt(`Mật khẩu mới cho học sinh mã ${code} (4 đến 40 ký tự):`); if (!v) return;
-    await call('setStudentPw', { cls: c, code, password: v }); mark(c, code, true);
+    const [c, code] = b.dataset.pw1.split('|'), cur = app.querySelector(`[data-pwa="${CSS.escape(b.dataset.pw1)}"]`)?.textContent || '';
+    const al = prompt(`Bí danh đăng nhập cho học sinh mã ${code} (3 đến 30 ký tự, chữ không dấu, số, . _ -; để trống = giữ nguyên):`, cur); if (al === null) return;
+    const v = prompt(`Mật khẩu mới cho học sinh mã ${code} (4 đến 40 ký tự; để trống = giữ nguyên):`); if (v === null) return;
+    const r = await call('setStudentPw', { cls: c, code, ...(v ? { password: v } : {}), ...(al.trim() ? { alias: al } : {}) }); mark(c, code, r.has, r.alias);
   }));
   app.querySelectorAll('[data-pwx]').forEach(b => b.onclick = guard(async () => {
-    const [c, code] = b.dataset.pwx.split('|'); if (!confirm('Xoá mật khẩu của học sinh mã ' + code + '? Em đó vào lại không cần mật khẩu.')) return;
-    await call('setStudentPw', { cls: c, code, password: '' }); mark(c, code, false);
+    const [c, code] = b.dataset.pwx.split('|'); if (!confirm('Xoá mật khẩu và bí danh của học sinh mã ' + code + '?')) return;
+    await call('setStudentPw', { cls: c, code, remove: true }); mark(c, code, false, '');
   }));
   app.querySelectorAll('[data-pwc]').forEach(b => b.onclick = guard(async () => {
     const [c, mode] = b.dataset.pwc.split('|'), msg = app.querySelector(`[data-pwmsg="${CSS.escape(c)}"]`);
     if (!confirm(mode === 'code' ? `Đặt mật khẩu của mọi học sinh lớp ${c} bằng mã học sinh của từng em? (Mật khẩu đang có sẽ bị thay.)` : `Xoá mật khẩu của mọi học sinh lớp ${c}?`)) return;
     let from = 0;
     while (from != null) { const r = await call('setClassPw', { cls: c, mode, from }); from = r.next; msg.textContent = `Đang làm… ${from ?? r.total}/${r.total}`; }
-    msg.textContent = 'Xong.'; (data.classes[c] || []).forEach(s => mark(c, s.code, mode === 'code'));
+    msg.textContent = 'Xong. Đang tải lại…'; await classes();
   }));
   app.querySelectorAll('[data-del]').forEach(b => b.onclick = guard(async () => { if (confirm('Xoá lớp ' + b.dataset.del + '?')) { await call('deleteClass', { cls: b.dataset.del }); await classes(); } }));
 }
