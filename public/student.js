@@ -6,6 +6,8 @@ store.set('device', device);
 // Đăng nhập một lần: cookie phiên, tự mất khi thoát trình duyệt
 const me = { name: '', cls: '', code: '' };
 try { Object.assign(me, JSON.parse(decodeURIComponent(/(?:^|; )hs=([^;]*)/.exec(document.cookie)[1]))); } catch {}
+window.__tok = me.tok || '';
+window.onNeedLogin = () => { if (window.__needing) return; window.__needing = 1; alert('Phiên đăng nhập đã hết hạn hoặc tài khoản vừa được đặt mật khẩu. Em đăng nhập lại.'); logout(); };
 const saveMe = remember => document.cookie = 'hs=' + encodeURIComponent(JSON.stringify(me)) + '; path=/; SameSite=Lax' + (remember ? '; Max-Age=31536000' : '');
 function logout() {
   document.cookie = 'hs=; path=/; Max-Age=0'; store.set('current', null); location.reload();
@@ -89,27 +91,28 @@ async function home() {
     ${navItem('🤖', 'Học AI', aiLessons.length, `<div class="mega"><div class="mcol p2"><h4>Bài giảng Trí tuệ nhân tạo</h4>${aiLessons.map(mini).join('') || '<p class="none">Sắp có bài giảng.</p>'}</div></div>`)}</nav>`;
   document.body.classList.add('home');
   app.innerHTML = `<div class="topbar"><div class="marquee"><span>Chúc các em học tập đạt kết quả tốt nhất</span></div>
-      ${me.name ? `<div class="userchip">👋 <b>${esc(me.name)}</b><span>Lớp <b>${esc(me.cls)}</b></span><button class="alt" id="out">Đăng xuất</button></div>` : ''}</div>
+      ${me.name ? `<div class="userchip">👋 <b>${esc(me.name)}</b><span>Lớp <b>${esc(me.cls)}</b></span><button class="alt" id="mypw">🔑 Mật khẩu</button><button class="alt" id="out">Đăng xuất</button></div>` : ''}</div>
     <div class="hero"><img src="/logo.svg" alt="Logo"><h1>Thi và ôn tập trực tuyến</h1></div>
     ${me.name ? `<p class="err" id="err"></p>`
       : `<form class="card who" id="signin"><h3>Đăng nhập một lần để thi và ôn tập</h3><div class="grid">
       <label>Họ và tên<input id="name" autocomplete="off" placeholder="Nguyễn Văn An"></label>
       <label>Lớp<input id="cls" placeholder="12A1"></label></div>
-      <label id="codeBox" class="hide">Mã học sinh (lớp có bạn trùng tên)<input id="code"></label><label class="rem"><input type="checkbox" id="rem" checked> Ghi nhớ tên và lớp, lần sau vào luôn (bỏ chọn nếu dùng máy chung)</label><button>Đăng nhập</button><p class="err" id="err"></p></form>`}
+      <label id="codeBox" class="hide">Mã học sinh (lớp có bạn trùng tên)<input id="code"></label><label id="pwBox" class="hide">Mật khẩu<input id="pw" type="password" autocomplete="current-password"></label><label class="rem"><input type="checkbox" id="rem" checked> Ghi nhớ tên và lớp, lần sau vào luôn (bỏ chọn nếu dùng máy chung)</label><button>Đăng nhập</button><p class="err" id="err"></p></form>`}
     ${me.name ? (h.noSubject ? '<p class="card err">Lớp của em chưa được giáo viên gán môn học nên chưa vào học được. Em báo giáo viên.</p>' : nav) : ''}
     <footer class="foot"><div class="fbrand"><img src="/logo.svg" alt=""><div><b>Thi và ôn tập trực tuyến</b><small>Dao có mài mới sắc, người có học mới nên</small></div></div>
       <div class="fcopy">© ${new Date().getFullYear()} · Trang web phục vụ học tập tại lớp</div></footer>`;
-  if (me.name) $('#out').onclick = logout;
+  if (me.name) { $('#out').onclick = logout; $('#mypw').onclick = pwPage; }
   else $('#signin').onsubmit = async e => {
     e.preventDefault();
     const err = $('#err'); err.textContent = '';
     try {
-      const { home: first, ...who } = await api('signin', { name: $('#name').value, cls: $('#cls').value, code: $('#codeBox').classList.contains('hide') ? '' : $('#code').value });
-      Object.assign(me, who); window.__h0 = Promise.resolve(first);
+      const { home: first, ...who } = await api('signin', { name: $('#name').value, cls: $('#cls').value, code: $('#codeBox').classList.contains('hide') ? '' : $('#code').value, password: $('#pwBox').classList.contains('hide') ? '' : $('#pw').value });
+      Object.assign(me, who); window.__tok = me.tok || ''; window.__h0 = Promise.resolve(first);
       const rem = $('#rem').checked; store.set('last', rem ? { name: me.name, cls: me.cls, code: me.code } : null);
       saveMe(rem); await home();
     } catch (x) {
       if (x.message === 'NEED_CODE') { $('#codeBox').classList.remove('hide'); err.textContent = 'Em nhập thêm mã học sinh rồi bấm lại.'; }
+      else if (x.message === 'NEED_PW') { $('#pwBox').classList.remove('hide'); $('#pw').focus(); err.textContent = 'Tài khoản này có mật khẩu. Em nhập mật khẩu rồi bấm lại.'; }
       else err.textContent = x.message;
     }
   };
@@ -203,7 +206,7 @@ async function doPractice(d, box = app) {
         const r = await api('answer', { sheet: p.sheet, answers: ans }); progDirty = true;
         const max = d.lesson.maxTries || 0; if (max) d.used = Math.max(r.used || 0, d.used || 0);
         const left = max ? max - d.used : Infinity;
-        box.innerHTML = `<div class="card"><h2>Kết quả luyện tập</h2><div class="score">${r.score}</div><p class="muted">Điểm tính trên thang 10 theo ${p.questions.length} câu.${max ? ` Em đã làm ${d.used}/${max} lần.` : ''}</p>${left > 0 ? '<button id="redo">Làm lại</button>' : '<p class="muted">🔒 Em đã làm hết số lần luyện tập.</p>'}${again}</div>` + (r.hidden ? '<div class="card"><p class="muted">Thầy/cô chưa cho xem đáp án phần này.</p></div>' : answerView(r));
+        box.innerHTML = `<div class="card"><h2>Kết quả luyện tập</h2><div class="score">${r.score}</div><p class="muted">Điểm tính trên thang 10 theo ${p.questions.length} câu.${max ? ` Em đã làm ${d.used}/${max} lần.` : ''}</p>${left > 0 ? '<button id="redo">Làm lại</button>' : '<p class="muted">🔒 Em đã làm hết số lần luyện tập.</p>'}${again}</div>` + (r.hidden || !r.review?.length ? '<div class="card"><p class="muted">Thầy/cô chưa cho xem đáp án phần này.</p></div>' : answerView(r));
         mathify(box); top(); bind();
         if (left > 0) $('#redo').onclick = () => doPractice(d, box);
       } catch (e) { $('#err').textContent = e.message; }
@@ -447,3 +450,24 @@ function showResult(r) {
     await home();
   } catch (e) { app.innerHTML = `<div class="card err">${esc(e.message)}</div>`; }
 })();
+
+// Em tự đặt hoặc đổi mật khẩu của mình
+function pwPage() {
+  clearTimeout(queueTimer); setView('pw'); document.body.classList.remove('home');
+  app.innerHTML = `<form class="card" id="pf" style="max-width:460px;margin:20px auto"><h2>🔑 Mật khẩu của em</h2>
+    <p class="muted">Đặt mật khẩu để người khác không vào tài khoản của em được. Chưa có mật khẩu thì để trống ô "Mật khẩu hiện tại". Mật khẩu dài 4 đến 40 ký tự.</p>
+    <label>Mật khẩu hiện tại<input type="password" id="op" autocomplete="current-password"></label>
+    <label>Mật khẩu mới<input type="password" id="np" autocomplete="new-password"></label>
+    <label>Nhập lại mật khẩu mới<input type="password" id="np2" autocomplete="new-password"></label>
+    <p class="err" id="err"></p><button>Lưu mật khẩu</button> <button type="button" class="alt" id="cx">Về trang chủ</button></form>`;
+  $('#cx').onclick = toHome;
+  $('#pf').onsubmit = async e => {
+    e.preventDefault(); const err = $('#err'); err.textContent = '';
+    if ($('#np').value !== $('#np2').value) { err.textContent = 'Hai lần nhập mật khẩu mới chưa giống nhau.'; return; }
+    try {
+      const r = await api('setPw', { name: me.name, cls: me.cls, code: me.code, old: $('#op').value, neu: $('#np').value });
+      me.tok = r.tok; window.__tok = r.tok; saveMe(!!store.get('last'));
+      alert('Đã lưu mật khẩu. Lần đăng nhập sau em nhập mật khẩu này.'); await toHome();
+    } catch (x) { err.textContent = x.message; }
+  };
+}

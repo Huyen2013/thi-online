@@ -38,8 +38,9 @@ const mathify = el => {
 };
 async function api(action, data = {}) {
   if (action === 'home' && data.cls && window.__h0) { const p = window.__h0; window.__h0 = null; const j = await p; if (j && !j.error) return j; }
-  const r = await fetch('/api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ...data }) });
+  const r = await fetch('/api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ...(window.__tok ? { tok: window.__tok } : {}), ...data }) });
   const j = await r.json().catch(() => ({ error: 'Máy chủ không phản hồi (' + r.status + ').' }));
+  if (j.error === 'NEED_LOGIN') window.onNeedLogin?.();
   if (!r.ok) throw Object.assign(new Error(j.error), { status: r.status });
   return j;
 }
@@ -86,7 +87,7 @@ function readAnswer(el, questions, answers) {
   return true;
 }
 function answerView(result) {
-  return result.review.map((q, j) => {
+  return (result.review || []).map((q, j) => {
     let body = '';
     if (q.type === 'mc') body = q.opts.map((o, i) => `<div class="opt ${i === q.correct ? 'ok' : i === q.chosen ? 'bad' : ''}"><b>${'ABCD'[i]}.</b> <span>${rich(o, result.images)}</span>${i === q.chosen ? ' <i>(em chọn)</i>' : ''}</div>`).join('');
     else if (q.type === 'tf') body = q.items.map((t, i) => {

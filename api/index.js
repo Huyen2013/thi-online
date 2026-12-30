@@ -31,7 +31,7 @@ async function checkAdmin(token) {
   need(t && t.active !== false, 'Tài khoản không còn hiệu lực. Vui lòng đăng nhập lại.', 401);
   return { admin: false, user, name: t.name || user, classes: t.classes || [] };
 }
-const TEACHER_ACTIONS = new Set(['overview', 'getExam', 'getTests', 'saveExam', 'setKey', 'putTests', 'uploadPage', 'toggle', 'startNow', 'deleteExam', 'clearResults', 'results', 'submissions', 'papers', 'editResult', 'snapshots', 'forceSubmit', 'allowRetake', 'gradeCode', 'saveClass', 'saveClassSubjects', 'putTestPart', 'commitTests', 'changePassword', 'me', 'competency', 'saveCompetency', 'saveCompBulk']);
+const TEACHER_ACTIONS = new Set(['overview', 'getExam', 'getTests', 'saveExam', 'setKey', 'putTests', 'uploadPage', 'toggle', 'startNow', 'deleteExam', 'clearResults', 'results', 'submissions', 'papers', 'editResult', 'snapshots', 'forceSubmit', 'allowRetake', 'gradeCode', 'saveClass', 'saveClassSubjects', 'putTestPart', 'commitTests', 'changePassword', 'pwInfo', 'setStudentPw', 'setClassPw', 'me', 'competency', 'saveCompetency', 'saveCompBulk']);
 const EXAM_ACTIONS = new Set(['getExam', 'getTests', 'setKey', 'toggle', 'startNow', 'deleteExam', 'clearResults', 'results', 'submissions', 'papers', 'editResult', 'forceSubmit', 'allowRetake', 'gradeCode']);
 const canExam = (who, e) => who.admin || (!!e && (e.classes || []).length > 0 && e.classes.every(c => who.classes.includes(c)));
 
@@ -239,8 +239,16 @@ function codeBoard(exam, atts, ress, pss) {
   return { rows, subs, max: exam.scoring === 'sum' ? codeMax(exam) : 10 };
 }
 
+// Mật khẩu học sinh (tuỳ chọn): lưu băm ở hash 'spw'. Danh sách học sinh có mật khẩu nhớ 60 giây trong bộ nhớ nên mỗi yêu cầu không tốn thêm lệnh Redis nào.
+// Đăng nhập đúng thì nhận thẻ (tok) ký bằng khoá máy chủ, các lần gọi sau gửi kèm thẻ này.
+const spwSet = () => cached('spw', async () => new Set(await redis('HKEYS', 'spw')), 60000);
+const stok = sKey => { const exp = String(Date.now() + 7 * 86400000); return exp + '.' + sign('s|' + sKey + '|' + exp); };
+const okTok = (tok, sKey) => { const [exp, sig] = String(tok || '').split('.'); return Number(exp) > Date.now() && !!sig && same(sig, sign('s|' + sKey + '|' + exp)); };
+const SIGNIN = Symbol('signin'), pwLen = v => need(String(v || '').length >= 4 && String(v).length <= 40, 'Mật khẩu cần từ 4 đến 40 ký tự.');
+async function pwFail(ctx) { const k = 'sfail:' + ctx.ip; await redis('INCR', k); await redis('EXPIRE', k, 600); }
+const pwLock = async ctx => need(Number(await redis('GET', 'sfail:' + ctx.ip) || 0) < 40, 'Nhập sai quá nhiều lần. Thử lại sau 10 phút.', 429);
 // Kiểm tra họ tên, lớp (và mã nếu trùng tên) theo danh sách giáo viên nhập
-async function identify(exam, { name, cls, code }) {
+async function identify(exam, { name, cls, code, tok }) {
   name = String(name || '').trim().replace(/\s+/g, ' ').slice(0, 60);
   cls = String(cls || '').trim().slice(0, 20);
   need(name && cls, 'Em hãy nhập họ tên và lớp.');
@@ -258,7 +266,9 @@ async function identify(exam, { name, cls, code }) {
   const subs = await subjectsOf(className);
   need(subs.size, 'Lớp ' + className + ' chưa được giáo viên gán môn học. Em báo giáo viên.');
   need(subjectOk(subs, exam.subject), 'Lớp ' + className + ' không học môn ' + exam.subject + '.');
-  return { name: found[0].name, cls: className, code: found[0].code, sKey: norm(className) + '|' + found[0].code };
+  const sKey = norm(className) + '|' + found[0].code;
+  if (tok !== SIGNIN && (await spwSet()).has(sKey)) need(okTok(tok, sKey), 'NEED_LOGIN', 401);
+  return { name: found[0].name, cls: className, code: found[0].code, sKey };
 }
 
 // Chương trình và khối của tài liệu, đề luyện tập
@@ -351,14 +361,29 @@ const lvGap = new Map();
 const reqIds = async (v, self) => { const all = await allH('lessons'); return reqOf(v, self).filter(i => all[i]); };
 
 const student = {
-  async signin({ name, cls, code }) {
+  async signin({ name, cls, code, password: pw }, ctx) {
     const known = Object.keys(await classesNow());
     // Đã có danh sách lớp thì phải đúng lớp, đúng họ tên
-    const who = await identify({ classes: [], mode: known.length ? 'exam' : 'practice' }, { name, cls, code });
+    const who = await identify({ classes: [], mode: known.length ? 'exam' : 'practice' }, { name, cls, code, tok: SIGNIN });
+    if ((await spwSet()).has(who.sKey)) { // tài khoản có mật khẩu
+      need(pw, 'NEED_PW', 401); await pwLock(ctx);
+      if (!checkPw(pw, await getH('spw', who.sKey))) { await pwFail(ctx); throw new Fail('Mật khẩu chưa đúng.', 401); }
+    }
     // Trả luôn dữ liệu trang chủ để em không phải chờ thêm một lượt gọi nữa
-    return { name: who.name, cls: who.cls, code: who.code, home: await student.home({ cls: who.cls }) };
+    return { name: who.name, cls: who.cls, code: who.code, tok: stok(who.sKey), home: await student.home({ cls: who.cls }) };
   },
   ping() { return {}; },
+  // Học sinh tự đặt hoặc đổi mật khẩu của mình (đã có mật khẩu thì phải nhập mật khẩu hiện tại)
+  async setPw({ name, cls, code, tok, old, neu }, ctx) {
+    const who = await identify({ classes: [] }, { name, cls, code, tok });
+    pwLen(neu);
+    if ((await spwSet()).has(who.sKey)) {
+      await pwLock(ctx);
+      if (!checkPw(old, await getH('spw', who.sKey))) { await pwFail(ctx); throw new Fail('Mật khẩu hiện tại chưa đúng.', 401); }
+    }
+    await setH('spw', who.sKey, hashPw(neu)); cache.delete('spw');
+    return { tok: stok(who.sKey) };
+  },
 
   // Học sinh trong phòng chờ hỏi định kỳ xem đã được làm bài chưa
   async ready({ ticket }) {
@@ -393,8 +418,8 @@ const student = {
   },
 
   // Học sinh đã hoàn thành những bài nào (chỉ các bài đang là điều kiện của bài khác)
-  async progress({ name, cls, code }) {
-    const who = await identify({ classes: [] }, { name, cls, code });
+  async progress({ name, cls, code, tok }) {
+    const who = await identify({ classes: [] }, { name, cls, code, tok });
     const [lessons, exams] = await Promise.all([hall('lessons'), hall('exams')]), ids = new Set();
     for (const x of [...Object.values(lessons).filter(l => l.published), ...Object.values(exams)]) (x.requires || []).forEach(i => ids.add(i));
     const m = await doneMap(who.sKey, [...ids]);
@@ -409,9 +434,9 @@ const student = {
     await redis('HINCRBY', 'lv:' + t.id, t.who.sKey, 1); return {};
   },
 
-  async lesson({ id, name, cls, code }) {
+  async lesson({ id, name, cls, code, tok }) {
     const l = await lessonData(id);
-    const who = await identify({ classes: [], mode: 'practice', subject: l.subject }, { name, cls, code });
+    const who = await identify({ classes: [], mode: 'practice', subject: l.subject }, { name, cls, code, tok });
     await needDone(l, who);
     await track(who, 'tailieu');
     const { quiz, shuffle, points, tfPts, pick, ...shown } = l; // không gửi câu hỏi, đáp án khi đang đọc
@@ -458,15 +483,16 @@ const student = {
     }
     // Cho xem đáp án: ngay (mặc định), không cho xem, hoặc chỉ khi em đã dùng hết số lần làm
     const show = l.showAnswers === 'never' ? false : l.showAnswers === 'last' ? l.maxTries > 0 && used >= l.maxTries : true;
-    return { score, used, hidden: !show, ...(show ? { review: review(quiz, t.layout, Array.isArray(answers) ? answers : []), images: l.images } : {}) };
+    // Khi ẩn đáp án vẫn gửi review rỗng để bản trang cũ (chưa tải lại) không bị lỗi
+    return { score, used, hidden: !show, review: show ? review(quiz, t.layout, Array.isArray(answers) ? answers : []) : [], ...(show ? { images: l.images } : {}) };
   },
 
   // Đã nộp bài thì chỉ trả điểm và đáp án, không tạo bài mới
-  async lookup({ examId, name, cls, code }) {
+  async lookup({ examId, name, cls, code, tok }) {
     const exam = await getH('exams', String(examId));
     need(exam, 'Đề thi không còn tồn tại.', 404);
     if (exam.mode === 'practice') return {};
-    const who = await identify(exam, { name, cls, code });
+    const who = await identify(exam, { name, cls, code, tok });
     const res = await allH('res:' + exam.id);
     const mine = Object.values(await allH('att:' + exam.id)).filter(a => a.sKey === who.sKey);
     let att = mine.find(a => res[a.id]) || mine.find(expired);
@@ -479,10 +505,10 @@ const student = {
     return { examId: exam.id, attemptId: att.id, key: att.key, result: await resultFor(exam, att, done) };
   },
 
-  async start({ examId, name, cls, code, device, phone }, ctx) {
+  async start({ examId, name, cls, code, tok, device, phone }, ctx) {
     const exam = await cached('exam:' + examId, () => getH('exams', String(examId)));
     need(exam && examOpen(exam), 'Đề thi đang đóng.');
-    const who = await identify(exam, { name, cls, code });
+    const who = await identify(exam, { name, cls, code, tok });
     ({ name, cls } = who);
     await needDone(exam, who);
     const practice = exam.mode === 'practice';
@@ -755,17 +781,20 @@ async function regradeCode(exam, att, res, rev, budget = 45000) {
   const t0 = Date.now(), answers = res.answers || cleanCode(exam, []);
   const keep = !rev || res.prerev === rev, pre = { ...(keep ? res.pre || {} : {}) };
   const todo = exam.problems.map((_, i) => i).filter(i => !pre[i]);
-  const rs = await Promise.all(todo.map(i => withTimeout(judged(async cfg => gradeProblem(cfg, { ...exam.problems[i], tests: await testsFor(exam, exam.problems[i]) }, answers[i]?.lang, answers[i]?.code)), Math.max(5000, budget - (Date.now() - t0)))
+  // Test đã chấm xong ở lượt trước (cùng bài làm, cùng bộ test) được giữ lại: lượt sau chỉ chấm phần còn thiếu, bài nhiều test vẫn chấm xong dần
+  const sigOf = i => pver(exam.problems[i]) + ':' + (answers[i]?.lang || '') + ':' + [...String(answers[i]?.code || '')].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 7);
+  const part = { ...(keep ? res.part || {} : {}) };
+  const rs = await Promise.all(todo.map(i => withTimeout(judged(async cfg => gradeProblem(cfg, { ...exam.problems[i], tests: await testsFor(exam, exam.problems[i]) }, answers[i]?.lang, answers[i]?.code, part[i]?.sig === sigOf(i) ? part[i].d : undefined)), Math.max(5000, budget - (Date.now() - t0)))
     .then(g => ({ i, g }), e => ({ i, e }))));
   let err;
-  for (const r of rs) if (r.g) pre[r.i] = r.g; else err ||= r.e;
+  for (const r of rs) if (r.g) { pre[r.i] = r.g; delete part[r.i]; } else { err ||= r.e; if (r.e?.partial?.some(Boolean)) part[r.i] = { sig: sigOf(r.i), d: r.e.partial }; }
   if (err) { // còn bài chưa chấm được: lưu phần đã chấm xong, ghi lý do và để hệ thống chấm tiếp
-    const bad = { ...res, pre, ...(rev && { prerev: rev }), gradeErr: String(err.message || err).slice(0, 160), tries: (res.tries || 0) + 1 };
+    const bad = { ...res, pre, part, ...(rev && { prerev: rev }), gradeErr: String(err.message || err).slice(0, 160), tries: (res.tries || 0) + 1 };
     await setH('res:' + exam.id, att.id, bad); return { ...bad, failed: true, progress: todo.length - rs.filter(r => !r.g).length };
   }
   const g = await gradeCode(exam, answers, pre);
   const out = { ...res, ...g, pending: false, ...(rev && { rev }) };
-  delete out.pending; delete out.gradeErr; delete out.tries; delete out.prerev;
+  delete out.pending; delete out.gradeErr; delete out.tries; delete out.prerev; delete out.part;
   await setH('res:' + exam.id, att.id, out);
   return out;
 }
@@ -1016,6 +1045,26 @@ const admin = {
     return { left: todo.length - batch.length + bad.length, done: batch.length - bad.length, failed: bad.length, progress: bad.reduce((x, o) => x + (o.progress || 0), 0), err: bad[0]?.gradeErr || '' };
   },
 
+  // Mật khẩu tài khoản học sinh do giáo viên đặt: một em, hoặc cả lớp (mật khẩu = mã học sinh, hay xoá hết)
+  async pwInfo(_, ctx) {
+    const set = await spwSet(), out = {};
+    for (const [c, l] of Object.entries(await classesNow())) if (ctx.who.admin || ctx.who.classes.includes(c)) out[c] = l.filter(s => set.has(norm(c) + '|' + s.code)).map(s => s.code);
+    return { has: out };
+  },
+  async setStudentPw({ cls, code, password: pw }) {
+    const c = Object.keys(await classesNow()).find(x => norm(x) === norm(cls)), s = c && (await classesNow())[c].find(x => norm(x.code) === norm(code));
+    need(s, 'Không tìm thấy học sinh này.');
+    if (pw) { pwLen(pw); await setH('spw', norm(c) + '|' + s.code, hashPw(pw)); } else await redis('HDEL', 'spw', norm(c) + '|' + s.code);
+    cache.delete('spw'); return { has: !!pw };
+  },
+  // Làm theo từng đợt nhỏ (băm mật khẩu tốn CPU): trình duyệt gọi lặp lại với from tăng dần
+  async setClassPw({ cls, mode, from }) {
+    const c = Object.keys(await classesNow()).find(x => norm(x) === norm(cls)), list = c && (await classesNow())[c];
+    need(list, 'Không tìm thấy lớp này.'); const a = Math.max(0, Number(from) || 0), part = list.slice(a, a + 12);
+    if (mode === 'clear') { if (part.length) await redis('HDEL', 'spw', ...part.map(s => norm(c) + '|' + s.code)); }
+    else if (part.length) await pipe(part.map(s => ['HSET', 'spw', norm(c) + '|' + s.code, JSON.stringify(hashPw(String(s.code)))]));
+    cache.delete('spw'); return { next: a + part.length < list.length ? a + part.length : null, total: list.length };
+  },
   async saveClass({ cls, students }) {
     cls = String(cls || '').trim().slice(0, 20);
     need(cls && Array.isArray(students) && students.length, 'Thiếu tên lớp hoặc danh sách.');
@@ -1308,7 +1357,7 @@ export default async function handler(req, res) {
           const cl = (body.exam?.classes || []).map(String); need(cl.length && cl.every(c => ctx.who.classes.includes(c)), 'Hãy chọn lớp được phân công cho thầy/cô.', 403);
           if (body.exam.id) need(canExam(ctx.who, await getH('exams', String(body.exam.id))), 'Đề này không thuộc lớp của thầy/cô.', 403);
         }
-        if (action === 'saveClass' || action === 'saveClassSubjects') need(ctx.who.classes.includes(String(body.cls || '').trim()), 'Lớp này không được phân công cho thầy/cô.', 403);
+        if (['saveClass', 'saveClassSubjects', 'setStudentPw', 'setClassPw'].includes(action)) need(ctx.who.classes.includes(String(body.cls || '').trim()), 'Lớp này không được phân công cho thầy/cô.', 403);
       }
     }
     const out = await fn(body, ctx);
