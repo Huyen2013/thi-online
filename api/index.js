@@ -1284,7 +1284,9 @@ const admin = {
     const exam = await getH('exams', id); need(exam, 'Không có đề.');
     const [att, res] = [await allH('att:' + id), await allH('res:' + id)];
     const redoAll = isCode(exam) ? await allH('redo:' + id) : {};
-    if (isCode(exam)) return { title: exam.title, subject: exam.subject, kind: 'code', papers: (attemptIds || []).slice(0, 40).map(String).filter(i => att[i] && res[i]).map(i => {
+    // Tên tệp bài làm theo đề: lấy phần tên của tệp vào/ra (bai4.inp → bai4); đề đọc bàn phím thì dùng BaiN
+    const names = isCode(exam) ? exam.problems.map((p, k) => { const f = fileNames(p), s = (f.fileIn || f.fileOut).replace(/\.[^.]*$/, ''); return s || 'Bai' + (k + 1); }) : null;
+    if (isCode(exam)) return { title: exam.title, subject: exam.subject, kind: 'code', names, papers: (attemptIds || []).slice(0, 40).map(String).filter(i => att[i] && res[i]).map(i => {
       const a = att[i], r = res[i];
       return { id: i, name: a.name, cls: a.cls, code: a.code, startedAt: a.startedAt, submittedAt: r.at, score: r.score, raw: r.raw, max: r.max, pending: !!r.pending, edited: r.edited || null,
         redos: (redoAll[i] || []).map(x => ({ at: x.at, score: x.score, max: x.max, problems: x.answers?.map(a => a ? { lang: a.lang, code: a.code } : null) })),

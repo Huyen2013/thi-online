@@ -967,3 +967,13 @@ console.log('KIỂM TRA MẬT KHẨU VÀ BÍ DANH HỌC SINH ĐẠT');
   assert.ok(!(await call('signinAlias', { alias: 'mai.tay', password: 'abcd1' })).tok, 'xoá học sinh thì mất mật khẩu, bí danh');
 }
 console.log('KIỂM TRA THÊM, XOÁ HỌC SINH THỦ CÔNG ĐẠT');
+{
+  const mk = await call('saveExam', { token, exam: { kind: 'code', title: 'Tên tệp bài làm', subject: 'Tin', open: true, lobby: false, classes: ['PR4'], duration: 30, monitor: false, problems: [
+    { title: 'Leo bậc', statement: 'x', points: 5, fileIn: 'bai4.inp', fileOut: 'bai4.out', tests: [{ in: '1\n', out: '1\n' }] },
+    { title: 'Xâu đối xứng', statement: 'Đọc từ tệp XAU.INP, ghi ra tệp XAU.OUT', points: 5, tests: [{ in: 'a\n', out: 'a\n' }] },
+    { title: 'Bàn phím', statement: 'không dùng tệp', points: 5, tests: [{ in: '1\n', out: '1\n' }] }] } });
+  const st = await call('start', { examId: mk.id, name: 'Bùi Nam', cls: 'PR4', device: 'device-names' });
+  const d = await call('papers', { token, id: mk.id, attemptIds: [st.attemptId] });
+  assert.deepEqual(d.names, ['bai4', 'XAU', 'Bai3'], 'tên bài làm theo tệp vào/ra của đề');
+}
+console.log('KIỂM TRA TÊN TỆP BÀI LÀM THEO ĐỀ ĐẠT');
