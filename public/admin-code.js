@@ -414,7 +414,9 @@ async function submissionsPage(id, exam, tab) {
   } });
 }
 
-// Xuất code của học sinh thành tệp zip: Lớp / Họ tên_mã / BaiN_tên.cpp|py, kèm bảng điểm ketqua.csv
+// Tên tệp bài làm đúng theo đề (ví dụ đề đọc bai4.inp, ghi bai4.out thì bài làm là bai4.cpp); trùng tên thì thêm số thứ tự
+const fname = (names, k) => { const n = (names || [])[k] || 'Bai' + (k + 1); return (names || []).filter((x, i) => i < k && x === n).length ? n + '_' + (k + 1) : n; };
+// Xuất code của học sinh thành tệp zip: Lớp / Họ tên_mã / bai4.cpp|py (tên theo đề), kèm bảng điểm ketqua.csv
 async function zipCode(id, cls, rows, exam) {
   const list = rows.filter(r => r.submittedAt && (!cls || r.cls === cls));
   if (!list.length) return alert('Chưa có bài nộp nào để tải.');
@@ -426,8 +428,8 @@ async function zipCode(id, cls, rows, exam) {
     const d = await call('papers', { id, attemptIds: list.slice(i, i + 15).map(r => r.id) });
     for (const p of d.papers) {
       const dir = `${clean(p.cls)}/${clean(p.name)}_${clean(p.code)}/`;
-      p.problems.forEach((q, k) => { if (q.code) zip.file(`${dir}Bai${k + 1}_${clean(q.title)}.${ext[q.lang] || 'txt'}`, q.code); });
-      (p.redos || []).forEach((rd, n) => (rd.problems || []).forEach((q, k) => q && q.code && zip.file(`${dir}nop_lai_${n + 1}/Bai${k + 1}.${ext[q.lang] || 'txt'}`, q.code)));
+      p.problems.forEach((q, k) => { if (q.code) zip.file(`${dir}${fname(d.names, k)}.${ext[q.lang] || 'txt'}`, q.code); });
+      (p.redos || []).forEach((rd, n) => (rd.problems || []).forEach((q, k) => q && q.code && zip.file(`${dir}nop_lai_${n + 1}/${fname(d.names, k)}.${ext[q.lang] || 'txt'}`, q.code)));
       csv.push([p.cls, p.code, p.name, p.pending ? 'chờ chấm' : p.score].map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','));
     }
   }
@@ -454,7 +456,7 @@ function codePaperView(id, d, p) {
   $('#dl1').onclick = guard(async () => {
     if (!window.JSZip) await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js');
     const zip = new JSZip(), ext = { cpp: 'cpp', python: 'py' }, nm = t => String(t || '').replace(/[\\/:*?"<>|]/g, '').trim().slice(0, 60) || 'x';
-    p.problems.forEach((q, k) => q.code && zip.file(`Bai${k + 1}_${nm(q.title)}.${ext[q.lang] || 'txt'}`, q.code));
+    p.problems.forEach((q, k) => q.code && zip.file(`${fname(d.names, k)}.${ext[q.lang] || 'txt'}`, q.code));
     const a = document.createElement('a'); a.href = URL.createObjectURL(await zip.generateAsync({ type: 'blob' })); a.download = `${nm(p.cls)}_${nm(p.name)}.zip`; a.click();
   });
   $('#saveEdit').onclick = guard(async () => {
