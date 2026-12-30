@@ -914,8 +914,9 @@ console.log('KIỂM TRA CHẤM TIẾP TỪ KẾT QUẢ ĐÃ CÓ ĐẠT');
   assert.equal((await call('setPwLogin', { ...me, alias: 'x', neu: 'abcd1' })).code, 400, 'bí danh quá ngắn');
   assert.equal((await call('setPwLogin', { ...me, alias: 'My.10A' })).code, 400, 'bí danh cần có mật khẩu');
   const a1 = await call('setPwLogin', { ...me, alias: 'My.PR4', neu: 'abcd1' }); assert.equal(a1.code, 200, JSON.stringify(a1)); assert.equal(a1.alias, 'my.pr4');
-  // mặc định vẫn vào bằng họ tên như cũ
-  assert.ok((await call('signin', me)).tok); assert.equal((await call('lesson', { id: L.id, ...me })).code, 200);
+  // mặc định: đã có mật khẩu thì vào bằng họ tên, lớp không được
+  assert.equal((await call('signin', me)).error, 'NEED_PW'); assert.equal((await call('lesson', { id: L.id, ...me })).error, 'NEED_LOGIN');
+  assert.ok((await call('signin', { ...me, password: 'abcd1' })).tok);
   // đăng nhập bằng bí danh
   const al = await call('signinAlias', { alias: ' MY.pr4 ', password: 'abcd1' }); assert.ok(al.tok); assert.equal(al.name, 'Đỗ Hà My'); assert.equal(al.cls, 'PR4'); assert.equal(al.home.lessons.length >= 1, true);
   assert.ok(!(await call('signinAlias', { alias: 'my.pr4', password: 'sai' })).tok);
@@ -930,18 +931,19 @@ console.log('KIỂM TRA CHẤM TIẾP TỪ KẾT QUẢ ĐÃ CÓ ĐẠT');
   // đang đăng nhập: đổi qua thẻ
   assert.equal((await call('setPw', { ...me, tok: s0.tok, old: 'moi123', neu: 'moi456' })).code, 200);
   // giáo viên xem và quản lý
-  const info = await call('pwInfo', { token }); assert.equal(info.has.PR4.join(), 'S1'); assert.equal(info.alias.PR4.S1, 'my.moi'); assert.equal(info.lock, false);
+  const info = await call('pwInfo', { token }); assert.equal(info.has.PR4.join(), 'S1'); assert.equal(info.alias.PR4.S1, 'my.moi'); assert.equal(info.lock, true, 'mặc định khoá');
+  const ps = await call('pwState', { name: 'Bùi Nam', cls: 'PR4' }); assert.equal(ps.has, false);
   assert.equal((await call('setStudentPw', { token, cls: 'PR4', code: 'S2', password: 'nam12345', alias: 'Nam.Bui' })).alias, 'nam.bui');
   assert.equal((await call('setStudentPw', { token, cls: 'PR4', code: 'S2', alias: 'my.moi' })).code, 400, 'trùng bí danh');
-  // bật khoá: tài khoản có mật khẩu không vào bằng họ tên được nữa
-  assert.equal((await call('saveLockName', { token, on: true })).lock, true);
+  // mặc định: tài khoản có mật khẩu không vào bằng họ tên được nữa
+  assert.equal((await call('pwState', { name: 'Bùi Nam', cls: 'PR4' })).has, true);
   assert.equal((await call('signin', { name: 'Bùi Nam', cls: 'PR4' })).error, 'NEED_PW');
   assert.equal((await call('lesson', { id: L.id, name: 'Bùi Nam', cls: 'PR4' })).error, 'NEED_LOGIN');
   const nm = await call('signin', { name: 'Bùi Nam', cls: 'PR4', password: 'nam12345' }); assert.ok(nm.tok);
   assert.equal((await call('lesson', { id: L.id, name: 'Bùi Nam', cls: 'PR4', tok: nm.tok })).code, 200);
   assert.ok((await call('signinAlias', { alias: 'nam.bui', password: 'nam12345' })).tok);
   await call('saveLockName', { token, on: false });
-  assert.ok((await call('signin', { name: 'Bùi Nam', cls: 'PR4' })).tok);
+  assert.ok((await call('signin', { name: 'Bùi Nam', cls: 'PR4' })).tok, 'tắt khoá thì vào bằng họ tên như cũ');
   // xoá và đặt cả lớp
   assert.equal((await call('setStudentPw', { token, cls: 'PR4', code: 'S1', remove: true })).code, 200);
   assert.ok(!(await call('signinAlias', { alias: 'my.moi', password: 'moi456' })).tok);

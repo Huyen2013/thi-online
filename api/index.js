@@ -244,8 +244,8 @@ function codeBoard(exam, atts, ress, pss) {
 const spwSet = () => cached('spw', async () => new Set(await redis('HKEYS', 'spw')), 60000);
 const stok = sKey => { const exp = String(Date.now() + 7 * 86400000); return exp + '.' + sign('s|' + sKey + '|' + exp); };
 const okTok = (tok, sKey) => { const [exp, sig] = String(tok || '').split('.'); return Number(exp) > Date.now() && !!sig && same(sig, sign('s|' + sKey + '|' + exp)); };
-// Bí danh đăng nhập: 'sal' (bí danh → sKey), 'sali' (sKey → bí danh). 'lockname' = chỉ cho vào bằng bí danh và mật khẩu khi tài khoản đã có mật khẩu (mặc định tắt: vào bằng họ tên như cũ).
-const lockName = () => cached('lockname', async () => !!(await getH('settings', 'lockname')), 60000);
+// Bí danh đăng nhập: 'sal' (bí danh → sKey), 'sali' (sKey → bí danh). Tài khoản đã đặt mật khẩu thì không vào được bằng họ tên, lớp mà không có mật khẩu (quản trị tắt được: settings.lockname = 0).
+const lockName = () => cached('lockname', async () => (await getH('settings', 'lockname')) !== 0, 60000);
 const aliasOf = v => String(v || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
 const ALIAS_MSG = 'Bí danh dài 3 đến 30 ký tự, chỉ gồm chữ không dấu, số, dấu chấm, gạch dưới hoặc gạch ngang.';
 async function setAlias(sKey, alias) { // alias đã chuẩn hoá; '' = bỏ bí danh
@@ -411,6 +411,12 @@ const student = {
   // Học sinh tự đặt hoặc đổi mật khẩu của mình (đã có mật khẩu thì phải nhập mật khẩu hiện tại)
   async setPw({ name, cls, code, tok, old, neu, alias }, ctx) {
     return changeAccount(await identify({ classes: [] }, { name, cls, code, tok }), { old, neu, alias }, ctx);
+  },
+  // Tài khoản đã có mật khẩu chưa (để form nhắc em chưa có mật khẩu thì không cần nhập mật khẩu hiện tại)
+  async pwState({ name, cls, code, tok }) {
+    const known = Object.keys(await classesNow());
+    const who = await identify({ classes: [], mode: known.length ? 'exam' : 'practice' }, { name, cls, code, tok: SIGNIN });
+    const has = (await spwSet()).has(who.sKey); return { has, alias: has ? await getH('sali', who.sKey) || '' : '' };
   },
   // Ngay ở màn hình đăng nhập: đặt hoặc đổi mật khẩu, bí danh (đã có mật khẩu thì phải nhập mật khẩu hiện tại)
   async setPwLogin({ name, cls, code, old, neu, alias }, ctx) {
