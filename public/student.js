@@ -102,10 +102,11 @@ async function home() {
       <form class="card who hide" id="asignin"><h3>Đăng nhập bằng bí danh</h3><p class="muted">Em đã đặt bí danh và mật khẩu thì chỉ cần nhập hai ô này, không phải gõ họ tên và lớp.</p>
         <label>Bí danh<input id="al" autocomplete="username" autocapitalize="none"></label><label>Mật khẩu<input id="alpw" type="password" autocomplete="current-password"></label>
         <label class="rem"><input type="checkbox" id="arem"> Ghi nhớ trên máy này (bỏ chọn nếu dùng máy chung)</label><button>Đăng nhập</button><p class="err" id="aerr"></p></form>
-      <form class="card who hide" id="acct"><h3>Đặt hoặc đổi mật khẩu, bí danh</h3><p class="muted">Nhập họ tên và lớp để xác nhận đúng em. Chưa có mật khẩu thì để trống ô "Mật khẩu hiện tại". Bí danh để trống nghĩa là giữ nguyên.</p>
+      <form class="card who hide" id="acct"><h3>Đặt hoặc đổi mật khẩu, bí danh</h3><p class="muted">Nhập họ tên và lớp để xác nhận đúng em. Bí danh để trống nghĩa là giữ nguyên.</p>
         <div class="grid"><label>Họ và tên<input id="xn" autocomplete="off"></label><label>Lớp<input id="xc"></label></div>
         <label id="xcodeBox" class="hide">Mã học sinh (lớp có bạn trùng tên)<input id="xcode"></label>
-        <label>Mật khẩu hiện tại<input id="xo" type="password" autocomplete="current-password"></label>
+        <p id="xnote" class="muted"></p>
+        <label id="xoBox">Mật khẩu hiện tại<input id="xo" type="password" autocomplete="current-password"></label>
         <label>Bí danh mới (3 đến 30 ký tự: chữ không dấu, số, . _ -)<input id="xa" autocomplete="off" autocapitalize="none"></label>
         <div class="grid"><label>Mật khẩu mới (4 đến 40 ký tự)<input id="xp" type="password" autocomplete="new-password"></label><label>Nhập lại mật khẩu mới<input id="xp2" type="password" autocomplete="new-password"></label></div>
         <button>Lưu</button><p class="err" id="xerr"></p></form>`}
@@ -123,7 +124,7 @@ async function home() {
       saveMe(rem); await home();
     } catch (x) {
       if (x.message === 'NEED_CODE') { $('#codeBox').classList.remove('hide'); err.textContent = 'Em nhập thêm mã học sinh rồi bấm lại.'; }
-      else if (x.message === 'NEED_PW') { $('#pwBox').classList.remove('hide'); $('#pw').focus(); err.textContent = 'Tài khoản này có mật khẩu. Em nhập mật khẩu rồi bấm lại.'; }
+      else if (x.message === 'NEED_PW') { $('#pwBox').classList.remove('hide'); $('#pw').focus(); err.textContent = 'Tài khoản này đã có mật khẩu nên không vào bằng họ tên, lớp được. Em nhập mật khẩu ở ô trên rồi bấm lại, hoặc chọn "Bí danh và mật khẩu".'; }
       else err.textContent = x.message;
     }
   };
@@ -137,6 +138,16 @@ async function home() {
       try { const { home: first, ...who } = await api('signinAlias', { alias: $('#al').value, password: $('#alpw').value }); await done(who, first, $('#arem').checked); }
       catch (x) { err.textContent = x.message; }
     };
+    // Em nhập xong họ tên, lớp thì cho biết đã có mật khẩu chưa
+    const checkPw = async () => {
+      const note = $('#xnote'); if (!$('#xn').value.trim() || !$('#xc').value.trim()) return;
+      try {
+        const r = await api('pwState', { name: $('#xn').value, cls: $('#xc').value, code: $('#xcodeBox').classList.contains('hide') ? '' : $('#xcode').value });
+        $('#xoBox').classList.toggle('hide', !r.has);
+        note.innerHTML = r.has ? `🔒 Tài khoản này <b>đã có mật khẩu</b>${r.alias ? ' (bí danh: <b>' + esc(r.alias) + '</b>)' : ''}. Em nhập mật khẩu hiện tại để đổi.` : '🆕 Em <b>chưa có mật khẩu</b>. Em <b>không cần nhập ô "Mật khẩu hiện tại"</b>, chỉ nhập mật khẩu mới (và bí danh nếu muốn). Sau khi đặt mật khẩu, em phải đăng nhập bằng bí danh hoặc họ tên kèm mật khẩu.';
+      } catch (x) { if (x.message === 'NEED_CODE') { $('#xcodeBox').classList.remove('hide'); note.textContent = 'Em nhập thêm mã học sinh.'; } else { note.textContent = x.message; } }
+    };
+    ['xn', 'xc', 'xcode'].forEach(i => { $('#' + i).onchange = checkPw; });
     $('#acct').onsubmit = async e => {
       e.preventDefault(); const err = $('#xerr'); err.textContent = '';
       if ($('#xp').value !== $('#xp2').value) { err.textContent = 'Hai lần nhập mật khẩu mới chưa giống nhau.'; return; }
@@ -486,13 +497,17 @@ function showResult(r) {
 function pwPage() {
   clearTimeout(queueTimer); setView('pw'); document.body.classList.remove('home');
   app.innerHTML = `<form class="card" id="pf" style="max-width:460px;margin:20px auto"><h2>🔑 Mật khẩu của em</h2>
-    <p class="muted">Đặt mật khẩu để người khác không vào tài khoản của em được. Chưa có mật khẩu thì để trống ô "Mật khẩu hiện tại". Mật khẩu dài 4 đến 40 ký tự.</p>
-    <label>Mật khẩu hiện tại<input type="password" id="op" autocomplete="current-password"></label>
+    <p class="muted" id="pnote">Đang kiểm tra…</p>
+    <label id="opBox">Mật khẩu hiện tại<input type="password" id="op" autocomplete="current-password"></label>
     <label>Bí danh để đăng nhập (3 đến 30 ký tự: chữ không dấu, số, . _ -; để trống = giữ nguyên)<input id="na" autocomplete="off" autocapitalize="none"></label>
     <label>Mật khẩu mới (để trống nếu chỉ đổi bí danh)<input type="password" id="np" autocomplete="new-password"></label>
     <label>Nhập lại mật khẩu mới<input type="password" id="np2" autocomplete="new-password"></label>
     <p class="err" id="err"></p><button>Lưu mật khẩu</button> <button type="button" class="alt" id="cx">Về trang chủ</button></form>`;
   $('#cx').onclick = toHome;
+  api('pwState', { name: me.name, cls: me.cls, code: me.code }).then(r => {
+    $('#opBox').classList.toggle('hide', !r.has);
+    $('#pnote').innerHTML = r.has ? `🔒 Tài khoản của em <b>đã có mật khẩu</b>${r.alias ? ' (bí danh: <b>' + esc(r.alias) + '</b>)' : ''}. Nhập mật khẩu hiện tại để đổi. Mật khẩu mới dài 4 đến 40 ký tự.` : '🆕 Em <b>chưa có mật khẩu</b>. Em <b>không cần nhập ô "Mật khẩu hiện tại"</b>, chỉ nhập mật khẩu mới (4 đến 40 ký tự). Sau khi đặt, em phải đăng nhập bằng bí danh hoặc họ tên kèm mật khẩu.';
+  }).catch(x => { $('#pnote').textContent = x.message; });
   $('#pf').onsubmit = async e => {
     e.preventDefault(); const err = $('#err'); err.textContent = '';
     if ($('#np').value !== $('#np2').value) { err.textContent = 'Hai lần nhập mật khẩu mới chưa giống nhau.'; return; }
