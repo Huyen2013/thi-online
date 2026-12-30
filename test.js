@@ -955,3 +955,15 @@ console.log('KIỂM TRA CHẤM TIẾP TỪ KẾT QUẢ ĐÃ CÓ ĐẠT');
   assert.deepEqual((await call('pwInfo', { token })).has.PR4, []);
 }
 console.log('KIỂM TRA MẬT KHẨU VÀ BÍ DANH HỌC SINH ĐẠT');
+{
+  const a = await call('saveStudent', { token, cls: 'TAY1', name: '  Lê   Văn Tay ' }); assert.equal(a.code, '1', JSON.stringify(a));
+  assert.equal((await call('saveStudent', { token, cls: 'TAY1', name: 'Mai Hoa', code: 'X9' })).count, 2);
+  assert.equal((await call('saveStudent', { token, cls: 'TAY1', name: 'Trùng', code: 'x9' })).code, 400, 'trùng mã');
+  assert.equal((await call('saveStudent', { token, cls: 'TAY1', name: 'Tự số' })).code, '3');
+  const ov = await call('overview', { token }); assert.equal(ov.classes.TAY1.map(s => s.name).join('|'), 'Lê Văn Tay|Mai Hoa|Tự số');
+  await call('setStudentPw', { token, cls: 'TAY1', code: 'X9', password: 'abcd1', alias: 'mai.tay' });
+  assert.equal((await call('deleteStudent', { token, cls: 'TAY1', code: 'X9' })).count, 2);
+  assert.equal((await call('deleteStudent', { token, cls: 'TAY1', code: 'X9' })).code, 400);
+  assert.ok(!(await call('signinAlias', { alias: 'mai.tay', password: 'abcd1' })).tok, 'xoá học sinh thì mất mật khẩu, bí danh');
+}
+console.log('KIỂM TRA THÊM, XOÁ HỌC SINH THỦ CÔNG ĐẠT');
