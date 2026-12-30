@@ -423,10 +423,12 @@ async function classes() {
   app.innerHTML = `<div class="card"><h3>Nhập danh sách từ Excel</h3><p class="muted">Cột: Mã HS, Họ và tên, Lớp. Nếu không có cột Lớp thì tên sheet là tên lớp. Lớp trùng tên sẽ được thay danh sách mới.</p>
     <p><b>Môn học gán cho các lớp vừa nhập</b> <span class="muted">(học sinh chỉ học được các môn này; không chọn thì giữ nguyên môn đã gán)</span></p>${subjPicker('impSubj')}
     <p id="lockbox" class="hide"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="lock"> Tài khoản đã đặt mật khẩu thì không vào được bằng họ tên, lớp mà không có mật khẩu (em dùng bí danh và mật khẩu). Bỏ chọn = em vẫn vào bằng họ tên, lớp như cũ.</label></p>
-    <input type="file" id="xl" accept=".xlsx,.xls,.csv"><button class="alt" id="tpl">Tải file mẫu</button></div>` +
+    <input type="file" id="xl" accept=".xlsx,.xls,.csv"><button class="alt" id="tpl">Tải file mẫu</button></div>
+    <div class="card"><h3>Thêm học sinh thủ công</h3><p class="muted">Lớp chưa có thì tạo lớp mới. Để trống mã thì tự đánh số tiếp theo.</p>
+    <form id="addst" class="row"><input id="ac" placeholder="Lớp" list="aclist" required size="8"><datalist id="aclist">${Object.keys(data.classes).map(c => `<option value="${esc(c)}">`).join('')}</datalist><input id="an" placeholder="Họ và tên" required><input id="ak" placeholder="Mã (không bắt buộc)" size="14"><button>Thêm học sinh</button></form></div>` +
     Object.entries(data.classes).map(([c, l]) => `<details class="card"><summary><b>${esc(c)}</b> — ${l.length} học sinh · ${(data.csubj[c] || []).length ? 'Môn: ' + esc(data.csubj[c].join(', ')) : '<span class="err">⚠ Chưa gán môn, học sinh chưa vào học được</span>'}</summary>
       <div class="card"><b>Môn học của lớp ${esc(c)}</b>${subjPicker('sj_' + esc(c).replace(/\W/g, '_'), data.csubj[c] || [])}<button data-sub="${esc(c)}">Lưu môn học</button></div><div class="card"><b>🔑 Mật khẩu và bí danh học sinh lớp ${esc(c)}</b> <span class="muted">(không bắt buộc; học sinh cũng tự đặt được ngay ở màn hình đăng nhập)</span><p><button class="alt" data-pwc="${esc(c)}|code">Đặt mật khẩu = mã học sinh và tạo bí danh tự động cho cả lớp</button> <button class="alt" data-pwc="${esc(c)}|clear">Xoá mật khẩu, bí danh cả lớp</button> <span class="muted" data-pwmsg="${esc(c)}"></span></p></div>
-      <table><tr><th>Mã</th><th>Họ và tên</th><th>Mật khẩu</th><th>Bí danh</th><th></th></tr>${l.map(s => `<tr><td>${esc(s.code)}</td><td>${esc(s.name)}</td><td data-pws="${esc(c)}|${esc(s.code)}">…</td><td data-pwa="${esc(c)}|${esc(s.code)}"></td><td><button class="alt" data-pw1="${esc(c)}|${esc(s.code)}">Đặt / đổi</button> <button class="alt" data-pwx="${esc(c)}|${esc(s.code)}">Xoá</button></td></tr>`).join('')}</table>${data.admin ? `<button class="red" data-del="${esc(c)}">Xoá lớp</button>` : ''}</details>`).join('');
+      <table><tr><th>Mã</th><th>Họ và tên</th><th>Mật khẩu</th><th>Bí danh</th><th></th></tr>${l.map(s => `<tr><td>${esc(s.code)}</td><td>${esc(s.name)}</td><td data-pws="${esc(c)}|${esc(s.code)}">…</td><td data-pwa="${esc(c)}|${esc(s.code)}"></td><td><button class="alt" data-pw1="${esc(c)}|${esc(s.code)}">Đặt / đổi</button> <button class="alt" data-pwx="${esc(c)}|${esc(s.code)}">Xoá mật khẩu</button> <button class="red" data-dst="${esc(c)}|${esc(s.code)}">Xoá học sinh</button></td></tr>`).join('')}</table>${data.admin ? `<button class="red" data-del="${esc(c)}">Xoá lớp</button>` : ''}</details>`).join('');
   $('#tpl').onclick = () => sheet([{ 'Mã HS': 'HS001', 'Họ và tên': 'Nguyễn Văn An', 'Lớp': '12A1' }, { 'Mã HS': 'HS002', 'Họ và tên': 'Trần Thị Bình', 'Lớp': '12A1' }], 'mau-danh-sach.xlsx');
   $('#xl').onchange = guard(async e => {
     await lib('xlsx');
@@ -439,6 +441,17 @@ async function classes() {
     for (const c of names) { await call('saveClass', { cls: c, students: found[c] }); if (subs.length) await call('saveClassSubjects', { cls: c, subjects: subs }); }
     await classes();
   });
+  $('#addst').onsubmit = guard(async e => {
+    e.preventDefault(); const c = $('#ac').value.trim();
+    const r = await call('saveStudent', { cls: c, name: $('#an').value, code: $('#ak').value });
+    const open = [...app.querySelectorAll('details[open] summary b')].map(b => b.textContent);
+    await classes(); app.querySelectorAll('details').forEach(d => { const t = d.querySelector('summary b').textContent; if (open.includes(t) || t === c) d.open = true; });
+    if (!data.csubj[c]?.length) alert('Đã thêm (mã ' + r.code + '). Lớp ' + c + ' chưa gán môn học, hãy gán môn ở phần lớp để học sinh vào học được.');
+  });
+  app.querySelectorAll('[data-dst]').forEach(b => b.onclick = guard(async () => {
+    const [c, code] = b.dataset.dst.split('|'); if (!confirm('Xoá học sinh mã ' + code + ' khỏi lớp ' + c + '? Kết quả đã làm vẫn được giữ.')) return;
+    await call('deleteStudent', { cls: c, code }); await classes(); app.querySelectorAll('details').forEach(d => { if (d.querySelector('summary b').textContent === c) d.open = true; });
+  }));
   app.querySelectorAll('[data-sub]').forEach(b => b.onclick = guard(async () => {
     const r = await call('saveClassSubjects', { cls: b.dataset.sub, subjects: pickedSubj(b.parentElement.querySelector('.subj')) });
     alert(r.subjects.length ? 'Đã lưu. Lớp ' + b.dataset.sub + ' học: ' + r.subjects.join(', ') : 'Lớp ' + b.dataset.sub + ' chưa có môn nào nên học sinh chưa vào học được.'); await classes();

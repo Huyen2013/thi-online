@@ -31,7 +31,7 @@ async function checkAdmin(token) {
   need(t && t.active !== false, 'Tài khoản không còn hiệu lực. Vui lòng đăng nhập lại.', 401);
   return { admin: false, user, name: t.name || user, classes: t.classes || [] };
 }
-const TEACHER_ACTIONS = new Set(['overview', 'getExam', 'getTests', 'saveExam', 'setKey', 'putTests', 'uploadPage', 'toggle', 'startNow', 'deleteExam', 'clearResults', 'results', 'submissions', 'papers', 'editResult', 'snapshots', 'forceSubmit', 'allowRetake', 'gradeCode', 'saveClass', 'saveClassSubjects', 'putTestPart', 'commitTests', 'changePassword', 'pwInfo', 'setStudentPw', 'setClassPw', 'me', 'competency', 'saveCompetency', 'saveCompBulk']);
+const TEACHER_ACTIONS = new Set(['overview', 'getExam', 'getTests', 'saveExam', 'setKey', 'putTests', 'uploadPage', 'toggle', 'startNow', 'deleteExam', 'clearResults', 'results', 'submissions', 'papers', 'editResult', 'snapshots', 'forceSubmit', 'allowRetake', 'gradeCode', 'saveClass', 'saveClassSubjects', 'saveStudent', 'deleteStudent', 'putTestPart', 'commitTests', 'changePassword', 'pwInfo', 'setStudentPw', 'setClassPw', 'me', 'competency', 'saveCompetency', 'saveCompBulk']);
 const EXAM_ACTIONS = new Set(['getExam', 'getTests', 'setKey', 'toggle', 'startNow', 'deleteExam', 'clearResults', 'results', 'submissions', 'papers', 'editResult', 'forceSubmit', 'allowRetake', 'gradeCode']);
 const canExam = (who, e) => who.admin || (!!e && (e.classes || []).length > 0 && e.classes.every(c => who.classes.includes(c)));
 
@@ -1128,6 +1128,28 @@ const admin = {
     await setH('classes', cls, list);
     return { count: list.length };
   },
+  // Thêm một học sinh bằng tay (lớp chưa có thì tạo lớp mới). Mã để trống thì tự lấy số tiếp theo. 1 lệnh đọc + 1 lệnh ghi.
+  async saveStudent({ cls, name, code }) {
+    cls = String(cls || '').trim().slice(0, 20); name = String(name || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+    need(cls && name, 'Cần nhập lớp và họ tên.');
+    const list = (await getH('classes', cls)) || [];
+    code = String(code || '').trim().slice(0, 20);
+    if (!code) { let n = list.length + 1; while (list.some(s => norm(s.code) === norm(String(n)))) n++; code = String(n); }
+    need(!list.some(s => norm(s.code) === norm(code)), 'Mã học sinh ' + code + ' đã có trong lớp.');
+    list.push({ code, name }); await setH('classes', cls, list);
+    return { code, count: list.length };
+  },
+  // Xoá một học sinh khỏi lớp (kèm mật khẩu và bí danh của em)
+  async deleteStudent({ cls, code }) {
+    cls = String(cls || '').trim(); code = String(code || '').trim();
+    const list = (await getH('classes', cls)) || [], left = list.filter(s => String(s.code) !== code);
+    need(left.length < list.length, 'Không tìm thấy học sinh này.');
+    await setH('classes', cls, left);
+    const k = norm(cls) + '|' + code;
+    if ((await spwSet()).has(k)) { await redis('HDEL', 'spw', k); cache.delete('spw'); }
+    if (await getH('sali', k)) { await setAlias(k, ''); cache.delete('sali'); }
+    return { count: left.length };
+  },
   // Tải bộ test của MỘT bài lên trước khi lưu đề (mỗi bài một yêu cầu nhỏ, tránh quá giới hạn dung lượng)
   async putTests({ key, tests, gz }) {
     need(/^[\w-]{8,30}$/.test(key || ''), 'Khoá bộ test không hợp lệ.');
@@ -1411,7 +1433,7 @@ export default async function handler(req, res) {
           const cl = (body.exam?.classes || []).map(String); need(cl.length && cl.every(c => ctx.who.classes.includes(c)), 'Hãy chọn lớp được phân công cho thầy/cô.', 403);
           if (body.exam.id) need(canExam(ctx.who, await getH('exams', String(body.exam.id))), 'Đề này không thuộc lớp của thầy/cô.', 403);
         }
-        if (['saveClass', 'saveClassSubjects', 'setStudentPw', 'setClassPw'].includes(action)) need(ctx.who.classes.includes(String(body.cls || '').trim()), 'Lớp này không được phân công cho thầy/cô.', 403);
+        if (['saveClass', 'saveClassSubjects', 'saveStudent', 'deleteStudent', 'setStudentPw', 'setClassPw'].includes(action)) need(ctx.who.classes.includes(String(body.cls || '').trim()), 'Lớp này không được phân công cho thầy/cô.', 403);
       }
     }
     const out = await fn(body, ctx);
